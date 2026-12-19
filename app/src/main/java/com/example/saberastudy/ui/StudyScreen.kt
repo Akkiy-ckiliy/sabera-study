@@ -125,6 +125,7 @@ fun StudyScreen(
         )
         GlassScreenshotDialog(
             state = screenshotState,
+            onRetry = { viewModel.captureGlassScreenshot(context) },
             onDismiss = viewModel::dismissScreenshotDialog,
         )
         return
@@ -296,6 +297,7 @@ fun StudyScreen(
 
     GlassScreenshotDialog(
         state = screenshotState,
+        onRetry = { viewModel.captureGlassScreenshot(context) },
         onDismiss = viewModel::dismissScreenshotDialog,
     )
 }
@@ -303,6 +305,7 @@ fun StudyScreen(
 @Composable
 fun GlassScreenshotDialog(
     state: ScreenshotUiState,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!state.showDialog) return
@@ -347,6 +350,20 @@ fun GlassScreenshotDialog(
             TextButton(onClick = onDismiss) {
                 Text("閉じる")
             }
+        },
+        dismissButton = if (state.errorMessage != null) {
+            {
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onRetry()
+                    },
+                ) {
+                    Text("再試行")
+                }
+            }
+        } else {
+            null
         },
     )
 }
