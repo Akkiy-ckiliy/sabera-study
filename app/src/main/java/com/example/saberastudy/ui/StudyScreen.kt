@@ -428,7 +428,7 @@ private fun GlassPreviewCard(state: StudyUiState) {
             state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "話してください" else "マイク準備中..."
             else -> "タップ: 答えを見る"
         }
-        StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき:OK / 首振り:苦手"
+        StudyPhase.ANSWER_WAIT_JUDGE -> "縦に動かす:OK / 横に動かす:苦手"
         StudyPhase.VOICE_RESULT -> when {
             state.lastVoiceText.isNotBlank() -> "[MIC OFF] 認識:「${state.lastVoiceText}」"
             !state.voiceStatusMessage.isNullOrBlank() -> "[MIC OFF] ${state.voiceStatusMessage}"
@@ -813,7 +813,7 @@ private fun ActiveStudyControls(
                             .height(52.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                     ) {
-                        Text("覚えた (うなずき)", fontWeight = FontWeight.Bold)
+                        Text("覚えた (縦に動かす)", fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = onWeak,
@@ -823,7 +823,7 @@ private fun ActiveStudyControls(
                             .height(52.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
                     ) {
-                        Text("苦手 (首振り)", fontWeight = FontWeight.Bold)
+                        Text("苦手 (横に動かす)", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -971,7 +971,7 @@ private fun ImuDebugAndSensitivityCard(
                 fontFamily = FontFamily.Monospace,
             )
             Text(
-                text = "※ うなずき/首振りは「答え表示中」のみ反応します",
+                text = "※ 縦に動かす（OK）/ 横に動かす（苦手）は「答え表示中」のみ反応します",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

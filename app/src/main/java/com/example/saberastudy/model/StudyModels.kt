@@ -33,9 +33,9 @@ enum class ImuSensitivity(
     val nodPitchThresholdDeg: Float,
     val shakeYawThresholdDeg: Float,
 ) {
-    HIGH("強 (敏感)", nodPitchThresholdDeg = 14f, shakeYawThresholdDeg = 12f),
-    NORMAL("標準", nodPitchThresholdDeg = 18f, shakeYawThresholdDeg = 16f),
-    LOW("弱 (慎重)", nodPitchThresholdDeg = 24f, shakeYawThresholdDeg = 22f),
+    HIGH("強 (敏感)", nodPitchThresholdDeg = 10f, shakeYawThresholdDeg = 10f),
+    NORMAL("標準", nodPitchThresholdDeg = 13f, shakeYawThresholdDeg = 13f),
+    LOW("弱 (慎重)", nodPitchThresholdDeg = 18f, shakeYawThresholdDeg = 18f),
 }
 
 data class StudyUiState(

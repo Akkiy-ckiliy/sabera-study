@@ -140,10 +140,10 @@ class StudyViewModel(
 
                 when (detected?.gesture) {
                     HeadGesture.NOD -> onJudgeKnown(
-                        sourceLabel = "IMU うなずき (P=${detected.pitchDeltaDeg.toInt()}° Y=${detected.yawDeltaDeg.toInt()}°)",
+                        sourceLabel = "首 縦:OK (P=${detected.pitchDeltaDeg.toInt()}° Y=${detected.yawDeltaDeg.toInt()}°)",
                     )
                     HeadGesture.SHAKE -> onJudgeWeak(
-                        sourceLabel = "IMU 首振り (P=${detected.pitchDeltaDeg.toInt()}° Y=${detected.yawDeltaDeg.toInt()}°)",
+                        sourceLabel = "首 横:苦手 (P=${detected.pitchDeltaDeg.toInt()}° Y=${detected.yawDeltaDeg.toInt()}°)",
                     )
                     null -> Unit
                 }

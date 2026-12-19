@@ -24,10 +24,10 @@ data class HeadGestureDetection(
  */
 class ImuGestureDetector(
     private val windowMs: Long = 850L,
-    private val cooldownMs: Long = 1200L,
-    private val enableGraceMs: Long = 250L,
-    private val nodDominanceRatio: Float = 1.5f,
-    private val shakeDominanceRatio: Float = 1.15f,
+    private val cooldownMs: Long = 900L,
+    private val enableGraceMs: Long = 220L,
+    private val nodDominanceRatio: Float = 1.35f,
+    private val shakeDominanceRatio: Float = 1.2f,
 ) {
     private data class Sample(
         val timestampMs: Long,
