@@ -58,6 +58,7 @@ class StudyViewModel(
 
     private var startedFromLauncher: Boolean = false
     private var manualPausedBeforeSafety: Boolean = false
+    private var isAdvancingCard: Boolean = false
     private var timerJob: Job? = null
     private var voiceAdvanceJob: Job? = null
     private var listenAdvanceJob: Job? = null
@@ -391,6 +392,7 @@ class StudyViewModel(
         audioEngine.stopSpeaking()
         imuDetector.reset()
         manualPausedBeforeSafety = false
+        isAdvancingCard = false
         val duration = _uiState.value.timerSeconds
 
         _uiState.update {
@@ -517,6 +519,10 @@ class StudyViewModel(
         sourceLabel: String,
         playFeedbackTone: Boolean = true,
     ) {
+        if (isAdvancingCard) return
+        val state = _uiState.value
+        val currentCard = state.currentCard ?: return
+
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
         listenAdvanceJob?.cancel()
@@ -524,53 +530,67 @@ class StudyViewModel(
         audioEngine.stopSpeaking()
         imuDetector.reset()
 
-        val state = _uiState.value
-        if (playFeedbackTone && state.audioEnabled) {
-            if (isKnown) audioEngine.playCorrectTone() else audioEngine.playWeakTone()
-        }
-        val currentCard = state.currentCard ?: return
-        val nextKnownCount = if (isKnown) state.knownCount + 1 else state.knownCount
-        val nextWeakIds = if (isKnown) state.weakCardIds else state.weakCardIds + currentCard.id
-        val nextIndex = state.currentIndex + 1
+        val performTransition = {
+            isAdvancingCard = false
+            val cur = _uiState.value
+            if (cur.phase != StudyPhase.IDLE && cur.phase != StudyPhase.FINISHED) {
+                val nextKnownCount = if (isKnown) cur.knownCount + 1 else cur.knownCount
+                val nextWeakIds = if (isKnown) cur.weakCardIds else cur.weakCardIds + currentCard.id
+                val nextIndex = cur.currentIndex + 1
 
-        if (nextIndex >= state.queue.size) {
-            _uiState.update {
-                it.copy(
-                    phase = StudyPhase.FINISHED,
-                    isPaused = false,
-                    isVoiceListening = false,
-                    partialVoiceText = "",
-                    knownCount = nextKnownCount,
-                    weakCardIds = nextWeakIds,
-                    lastGestureLabel = sourceLabel,
-                )
+                if (nextIndex >= cur.queue.size) {
+                    _uiState.update {
+                        it.copy(
+                            phase = StudyPhase.FINISHED,
+                            isPaused = false,
+                            isVoiceListening = false,
+                            isSpeakingQuestion = false,
+                            partialVoiceText = "",
+                            knownCount = nextKnownCount,
+                            weakCardIds = nextWeakIds,
+                            lastGestureLabel = sourceLabel,
+                        )
+                    }
+                    gateway.showFinished(
+                        knownCount = nextKnownCount,
+                        totalCount = cur.queue.size,
+                        weakCount = nextWeakIds.size,
+                    )
+                } else {
+                    val duration = cur.timerSeconds
+                    _uiState.update {
+                        it.copy(
+                            phase = StudyPhase.QUESTION,
+                            isPaused = false,
+                            isVoiceListening = false,
+                            isSpeakingQuestion = false,
+                            partialVoiceText = "",
+                            lastVoiceText = "",
+                            lastVoiceCorrect = null,
+                            voiceStatusMessage = null,
+                            currentIndex = nextIndex,
+                            remainingSeconds = duration,
+                            knownCount = nextKnownCount,
+                            weakCardIds = nextWeakIds,
+                            lastGestureLabel = sourceLabel,
+                        )
+                    }
+                    renderCurrentQuestionAndStartMode()
+                }
             }
-            gateway.showFinished(
-                knownCount = nextKnownCount,
-                totalCount = state.queue.size,
-                weakCount = nextWeakIds.size,
-            )
-            return
         }
 
-        val duration = state.timerSeconds
-        _uiState.update {
-            it.copy(
-                phase = StudyPhase.QUESTION,
-                isPaused = false,
-                isVoiceListening = false,
-                partialVoiceText = "",
-                lastVoiceText = "",
-                lastVoiceCorrect = null,
-                voiceStatusMessage = null,
-                currentIndex = nextIndex,
-                remainingSeconds = duration,
-                knownCount = nextKnownCount,
-                weakCardIds = nextWeakIds,
-                lastGestureLabel = sourceLabel,
-            )
+        if (playFeedbackTone && state.audioEnabled) {
+            isAdvancingCard = true
+            _uiState.update { it.copy(lastGestureLabel = sourceLabel) }
+            if (isKnown) {
+                audioEngine.playCorrectTone(onDone = performTransition)
+            } else {
+                audioEngine.playWeakTone(onDone = performTransition)
+            }
+        } else {
+            performTransition()
         }
-        renderCurrentQuestionAndStartMode()
     }
 
     fun togglePause() {
@@ -654,6 +674,7 @@ class StudyViewModel(
         imuDetector.reset()
         startedFromLauncher = false
         manualPausedBeforeSafety = false
+        isAdvancingCard = false
         _uiState.update {
             it.copy(
                 phase = StudyPhase.IDLE,
@@ -680,6 +701,7 @@ class StudyViewModel(
         imuDetector.reset()
         startedFromLauncher = false
         manualPausedBeforeSafety = false
+        isAdvancingCard = false
         _uiState.update {
             it.copy(
                 phase = StudyPhase.IDLE,
@@ -874,22 +896,30 @@ class StudyViewModel(
         )
 
         if (state.audioEnabled) {
-            if (result.isCorrect) audioEngine.playCorrectTone() else audioEngine.playWeakTone()
-            audioEngine.speakAnswer(
-                text = card.answer,
-                onDone = {
-                    voiceAdvanceJob = scope.launch {
-                        delay(900L)
-                        if (_uiState.value.phase == StudyPhase.VOICE_RESULT) {
-                            advanceCard(
-                                isKnown = result.isCorrect,
-                                sourceLabel = if (result.isCorrect) "音声正解 → 次へ" else "音声不正解 → 次へ",
-                                playFeedbackTone = false,
-                            )
-                        }
-                    }
-                },
-            )
+            val speakAfterTone = {
+                if (_uiState.value.phase == StudyPhase.VOICE_RESULT) {
+                    audioEngine.speakAnswer(
+                        text = card.answer,
+                        onDone = {
+                            voiceAdvanceJob = scope.launch {
+                                delay(900L)
+                                if (_uiState.value.phase == StudyPhase.VOICE_RESULT) {
+                                    advanceCard(
+                                        isKnown = result.isCorrect,
+                                        sourceLabel = if (result.isCorrect) "音声正解 → 次へ" else "音声不正解 → 次へ",
+                                        playFeedbackTone = false,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            if (result.isCorrect) {
+                audioEngine.playCorrectTone(onDone = speakAfterTone)
+            } else {
+                audioEngine.playWeakTone(onDone = speakAfterTone)
+            }
         } else {
             voiceAdvanceJob = scope.launch {
                 delay(2200L)
