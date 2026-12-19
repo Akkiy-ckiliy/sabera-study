@@ -125,7 +125,8 @@ fun GlassLauncherScreen(
     var focused by remember { mutableIntStateOf(DEFAULT_INDEX) }
     var dwellTargetSeconds by remember { mutableIntStateOf(3) }
     var dwellElapsedMs by remember { mutableLongStateOf(0L) }
-    var recenterSignal by remember { mutableIntStateOf(0) }
+    var recenterRequested by remember { mutableStateOf(false) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
     var triggered by remember { mutableStateOf(false) }
 
     fun triggerSelection(index: Int) {
@@ -144,7 +145,10 @@ fun GlassLauncherScreen(
             viewModel.gestureEvents.collect { gesture ->
                 when (gesture) {
                     GestureType.SINGLE_TAP -> triggerSelection(focused)
-                    GestureType.HOLD -> recenterSignal++
+                    GestureType.HOLD -> {
+                        recenterRequested = true
+                        statusNotice = "長押し: 正面リセット"
+                    }
                     GestureType.DOUBLE_TAP -> Unit
                 }
             }
@@ -158,7 +162,7 @@ fun GlassLauncherScreen(
         }
     }
 
-    LaunchedEffect(isGlassConnected, recenterSignal) {
+    LaunchedEffect(isGlassConnected) {
         if (!isGlassConnected) return@LaunchedEffect
 
         // 最初の IMU サンプルを少し待って正面基準を取得（届かなくても表示自体は出す）
@@ -201,10 +205,50 @@ fun GlassLauncherScreen(
                 center = data
             }
 
+            // 長押し or スマホボタンによる即時正面リセット（全アイコン再送せず差分だけ高速更新）
+            if (recenterRequested) {
+                recenterRequested = false
+                if (data != null) {
+                    center = data
+                }
+                val previous = focused
+                focused = DEFAULT_INDEX
+                columnCell = GRID_COLUMNS / 2
+                pointerX = pointerX(columnCell.toFloat())
+                dwellElapsedMs = 0L
+                lastSentStep = -1
+
+                if (previous != DEFAULT_INDEX) {
+                    viewModel.sendCanvasImage(
+                        id = previous,
+                        x = iconX(previous),
+                        y = iconY(previous),
+                        width = ICON_SIZE,
+                        height = ICON_SIZE,
+                        grayscale = icons[previous].first.pixels,
+                    )
+                    viewModel.sendCanvasImage(
+                        id = DEFAULT_INDEX,
+                        x = iconX(DEFAULT_INDEX),
+                        y = iconY(DEFAULT_INDEX),
+                        width = ICON_SIZE,
+                        height = ICON_SIZE,
+                        grayscale = icons[DEFAULT_INDEX].second.pixels,
+                    )
+                }
+                viewModel.sendCanvasElements(
+                    listOf(
+                        recenterNoticeElement(),
+                        pointerElement(pointerX, DEFAULT_INDEX / GRID_COLUMNS),
+                    ),
+                )
+                continue
+            }
+
             if (data != null && center != null) {
                 columnCell = columnCellFor(data, center, columnCell)
                 val row = rowFor(data, center, focused / GRID_COLUMNS)
-                val next = row * GRID_COLUMNS + columnCell.mod(GRID_COLUMNS)
+                val next = row * GRID_COLUMNS + columnCell.coerceIn(0, GRID_COLUMNS - 1)
                 val nextPointerX = pointerX(columnPosition(data, center))
 
                 if (next != focused) {
@@ -213,6 +257,7 @@ fun GlassLauncherScreen(
                     pointerX = nextPointerX
                     dwellElapsedMs = 0L
                     lastSentStep = 0
+                    statusNotice = null
 
                     viewModel.sendCanvasImage(
                         id = previous,
@@ -399,11 +444,23 @@ fun GlassLauncherScreen(
                     Text("今すぐ決定")
                 }
                 OutlinedButton(
-                    onClick = { recenterSignal++ },
+                    onClick = {
+                        recenterRequested = true
+                        statusNotice = "スマホ操作: 正面リセット"
+                    },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("正面リセット")
                 }
+            }
+
+            statusNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
             }
 
             OutlinedButton(
@@ -427,7 +484,7 @@ private fun descriptionElement(
     targetMs: Long,
 ): CommandManager.CanvasElement {
     val line2 = if (item.action == null) {
-        "首を動かして選択 (${targetMs / 1000}秒で決定)"
+        "首を動かして選択 / 長押し:正面リセット"
     } else {
         val filled = ((elapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
         val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
@@ -444,13 +501,26 @@ private fun descriptionElement(
     )
 }
 
+private fun recenterNoticeElement() = CommandManager.CanvasElement(
+    id = 0,
+    x = TEXT_X,
+    y = TEXT_Y,
+    width = TEXT_WIDTH,
+    height = TEXT_HEIGHT,
+    text = "正面をリセットしました\n首を動かして選択してください",
+)
+
 private fun iconX(index: Int): Int = GRID_LEFT + (index % GRID_COLUMNS) * (ICON_SIZE + ICON_GAP)
 
 private fun iconY(index: Int): Int =
     ICON_TOP_Y + (index / GRID_COLUMNS) * (ICON_SIZE + ICON_ROW_GAP)
 
-private fun columnPosition(current: CommandManager.ImuData, center: CommandManager.ImuData): Float =
-    GRID_COLUMNS / 2f - ImuGestureDetector.normalizeDeltaDegrees(current.yawDegrees - center.yawDegrees) / STEP_DEGREES
+/** 端で反対側に回り込まないよう 0 .. (GRID_COLUMNS - 1) にクランプする */
+private fun columnPosition(current: CommandManager.ImuData, center: CommandManager.ImuData): Float {
+    val raw = GRID_COLUMNS / 2f -
+        ImuGestureDetector.normalizeDeltaDegrees(current.yawDegrees - center.yawDegrees) / STEP_DEGREES
+    return raw.coerceIn(0f, (GRID_COLUMNS - 1).toFloat())
+}
 
 private fun columnCellFor(
     current: CommandManager.ImuData,
@@ -458,11 +528,16 @@ private fun columnCellFor(
     currentCell: Int,
 ): Int {
     val position = columnPosition(current, center)
-    return if (abs(position - currentCell) > 0.5f + COLUMN_HYSTERESIS) position.roundToInt() else currentCell
+    val clampedCurrent = currentCell.coerceIn(0, GRID_COLUMNS - 1)
+    return if (abs(position - clampedCurrent) > 0.5f + COLUMN_HYSTERESIS) {
+        position.roundToInt().coerceIn(0, GRID_COLUMNS - 1)
+    } else {
+        clampedCurrent
+    }
 }
 
 private fun pointerX(position: Float): Int {
-    val cell = position.mod(GRID_COLUMNS.toFloat())
+    val cell = position.coerceIn(0f, (GRID_COLUMNS - 1).toFloat())
     return (GRID_LEFT + cell * (ICON_SIZE + ICON_GAP) + (ICON_SIZE - POINTER_SIZE) / 2).roundToInt()
 }
 
