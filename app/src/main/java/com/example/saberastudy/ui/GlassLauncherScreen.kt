@@ -181,6 +181,7 @@ private val aimTargets = listOf(
 fun GlassLauncherScreen(
     viewModel: StudyViewModel,
     isGlassConnected: Boolean,
+    isVoiceMode: Boolean,
     onAction: (LauncherAction) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -259,7 +260,7 @@ fun GlassLauncherScreen(
         // 初期描画: HUD テキスト + 中央クロスヘア + 5 ターゲット画像
         viewModel.sendCanvas(
             listOf(
-                hudElement(target = null, elapsedMs = 0L, targetMs = dwellTargetSeconds * 1000L),
+                hudElement(target = null, elapsedMs = 0L, targetMs = dwellTargetSeconds * 1000L, isVoiceMode = isVoiceMode),
                 reticleElement(aimX, aimY),
             ),
         )
@@ -364,6 +365,7 @@ fun GlassLauncherScreen(
                                 target = aimTargets.getOrNull(nextLocked),
                                 elapsedMs = 0L,
                                 targetMs = dwellTargetSeconds * 1000L,
+                                isVoiceMode = isVoiceMode,
                             ),
                             reticleElement(nextX, nextY),
                         ),
@@ -392,7 +394,7 @@ fun GlassLauncherScreen(
                 if (step != lastSentStep) {
                     lastSentStep = step
                     viewModel.sendCanvasElements(
-                        listOf(hudElement(activeTarget, dwellElapsedMs, targetMs)),
+                        listOf(hudElement(activeTarget, dwellElapsedMs, targetMs, isVoiceMode)),
                     )
                 }
                 if (dwellElapsedMs >= targetMs) {
@@ -644,14 +646,16 @@ private fun hudElement(
     target: AimTarget?,
     elapsedMs: Long,
     targetMs: Long,
+    isVoiceMode: Boolean,
 ): CommandManager.CanvasElement {
+    val micTag = if (isVoiceMode) "[音声モード]" else "[MIC OFF]"
     val text = if (target == null) {
-        "AIM: 的に照準を合わせる\n(長押し: 照準リセット)"
+        "AIM: 的に照準を合わせる $micTag\n(長押し: 照準リセット)"
     } else {
         val filled = ((elapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
         val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
         val remainSec = ceil((targetMs - elapsedMs).coerceAtLeast(0L) / 1000.0).toInt()
-        val line2 = if (remainSec <= 0) "LOCK COMPLETE!" else "[$bar] あと${remainSec}秒"
+        val line2 = if (remainSec <= 0) "LOCK COMPLETE!" else "[$bar] あと${remainSec}秒 $micTag"
         "LOCK: ${target.label}\n$line2"
     }
     return CommandManager.CanvasElement(

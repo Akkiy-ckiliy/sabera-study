@@ -16,6 +16,12 @@
         android:name="android.software.companion_device_setup"
         android:required="true" />
 
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".SaberaStudyApplication"
         android:label="SABERA Study"

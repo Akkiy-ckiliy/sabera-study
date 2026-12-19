@@ -27,7 +27,7 @@ object GlassCanvasRenderer {
         questionText: String,
         isPaused: Boolean,
     ) {
-        val status = if (isPaused) "[一時停止]" else formatTimer(remainingSeconds)
+        val status = if (isPaused) "[一時停止]" else "${formatTimer(remainingSeconds)} [MIC OFF]"
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
         val bottomRaw = if (isPaused) {
             "一時停止中\n長押し: 中断"
@@ -53,7 +53,7 @@ object GlassCanvasRenderer {
         questionText: String,
         isPaused: Boolean,
     ) {
-        val status = if (isPaused) "[一時停止]" else formatTimer(remainingSeconds)
+        val status = if (isPaused) "[一時停止]" else "${formatTimer(remainingSeconds)} [MIC OFF]"
         val top = truncateUtf8("$status  $currentNumber/$totalCount\n$questionText", MAX_TOTAL_TEXT_BYTES)
         commandManager.sendLayoutTexts(mapOf(REGION_TOP to top))
     }
@@ -66,7 +66,7 @@ object GlassCanvasRenderer {
         answerText: String,
         isPaused: Boolean,
     ) {
-        val status = if (isPaused) "[一時停止]" else "[答え]"
+        val status = if (isPaused) "[一時停止]" else "[答え] [MIC OFF]"
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText\n→ $answerText"
         val bottomRaw = "うなずき:OK / 首振り:苦手\n長押し: 中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
@@ -87,7 +87,7 @@ object GlassCanvasRenderer {
         answerText: String,
         isPaused: Boolean,
     ) {
-        val status = if (isPaused) "[一時停止]" else "[答え]"
+        val status = if (isPaused) "[一時停止]" else "[答え] [MIC OFF]"
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText\n→ $answerText"
         val bottomRaw = "うなずき:OK / 首振り:苦手\n長押し: 中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)

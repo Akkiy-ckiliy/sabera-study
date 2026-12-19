@@ -80,10 +80,14 @@ fun StudyScreen(
         GlassLauncherScreen(
             viewModel = viewModel,
             isGlassConnected = state.isGlassConnected,
+            isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
             onAction = { action ->
                 showGlassLauncher = false
                 when (action) {
-                    is LauncherAction.StartDeck -> viewModel.startDeckById(action.deckId, fromLauncher = true)
+                    is LauncherAction.StartDeck -> {
+                        if (state.mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
+                        viewModel.startDeckById(action.deckId, fromLauncher = true)
+                    }
                     LauncherAction.CloseLauncher -> Unit
                 }
             },
@@ -157,9 +161,18 @@ fun StudyScreen(
                 onDisconnectClick = { viewModel.disconnectGlass() },
             )
 
-            if (state.mode == StudyMode.VOICE_ANSWER || state.isVoiceListening) {
-                MicStatusBanner(state = state)
-            }
+            MicStatusBanner(
+                state = state,
+                onToggleVoiceMode = {
+                    val nextMode = if (state.mode == StudyMode.VOICE_ANSWER) {
+                        StudyMode.AUTO_TIMER
+                    } else {
+                        onRequestAudioPermission()
+                        StudyMode.VOICE_ANSWER
+                    }
+                    viewModel.selectMode(nextMode)
+                },
+            )
 
             GlassPreviewCard(state = state)
 
@@ -217,20 +230,34 @@ fun StudyScreen(
 }
 
 @Composable
-private fun MicStatusBanner(state: StudyUiState) {
+private fun MicStatusBanner(
+    state: StudyUiState,
+    onToggleVoiceMode: () -> Unit,
+) {
+    val isVoiceMode = state.mode == StudyMode.VOICE_ANSWER
     val isOn = state.isVoiceListening
-    val bgColor = if (isOn) Color(0xFFB71C1C) else Color(0xFF37474F)
-    val label = if (isOn) "● MIC ON（聴取中）" else "○ MIC OFF（待機中）"
+    val bgColor = when {
+        isOn -> Color(0xFFB71C1C)
+        isVoiceMode -> Color(0xFFE65100)
+        else -> Color(0xFF37474F)
+    }
+    val label = when {
+        isOn -> "● MIC ON（聴取中）"
+        isVoiceMode -> "◎ MIC 待機（音声モード）"
+        else -> "○ MIC OFF（タップで音声回答）"
+    }
     val sub = when {
         isOn && state.partialVoiceText.isNotBlank() -> "「${state.partialVoiceText}」"
-        isOn -> "そのまま声で答えてください"
-        state.phase == StudyPhase.VOICE_RESULT -> "判定表示中"
-        state.phase == StudyPhase.IDLE -> "学習スタートで自動 ON"
-        else -> state.voiceStatusMessage ?: "停止中"
+        isOn -> "話してください"
+        isVoiceMode && state.phase == StudyPhase.IDLE -> "スタートで自動 ON"
+        isVoiceMode -> state.voiceStatusMessage ?: "待機中"
+        else -> "タイマー中"
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggleVoiceMode),
         shape = RoundedCornerShape(10.dp),
         color = bgColor,
     ) {
@@ -324,12 +351,12 @@ private fun GlassPreviewCard(state: StudyUiState) {
             val t = when {
                 state.isPaused -> "[MIC OFF / 停止]"
                 state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "[MIC ON]" else "[MIC OFF]"
-                else -> "[${state.remainingSeconds.toString().padStart(2, '0')}s]"
+                else -> "[${state.remainingSeconds.toString().padStart(2, '0')}s] [MIC OFF]"
             }
             "$t  ${state.currentIndex + 1}/${state.queue.size}"
         }
         StudyPhase.ANSWER_WAIT_JUDGE -> {
-            val t = if (state.isPaused) "[一時停止]" else "[答え]"
+            val t = if (state.isPaused) "[一時停止]" else "[答え] [MIC OFF]"
             "$t  ${state.currentIndex + 1}/${state.queue.size}"
         }
         StudyPhase.VOICE_RESULT -> {
