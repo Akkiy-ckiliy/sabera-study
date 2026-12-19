@@ -36,6 +36,7 @@ class VoiceAnswerEngine(
     fun startListening(
         languageTag: String = "ja-JP",
         onReady: () -> Unit,
+        onRmsChanged: (Float) -> Unit = {},
         onPartial: (String) -> Unit,
         onFinished: (candidates: List<String>, errorMessage: String?) -> Unit,
     ) {
@@ -66,7 +67,10 @@ class VoiceAnswerEngine(
                     }
 
                     override fun onBeginningOfSpeech() = Unit
-                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                        onRmsChanged(normalized)
+                    }
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
                     override fun onEndOfSpeech() {
                         isListeningInternal = false

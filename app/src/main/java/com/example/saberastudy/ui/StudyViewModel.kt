@@ -46,6 +46,8 @@ class StudyViewModel(
     val uiState: StateFlow<StudyUiState> = _uiState.asStateFlow()
     val imuEvents = gateway.imuEvents
     val gestureEvents = gateway.gestureEvents
+    val micAudioEvents = gateway.micAudioEvents
+    val voiceAnswerEngine: VoiceAnswerEngine get() = voiceEngine
 
     private val _returnToLauncherEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val returnToLauncherEvents: SharedFlow<Unit> = _returnToLauncherEvents.asSharedFlow()
@@ -726,6 +728,15 @@ class StudyViewModel(
     ) = gateway.sendCanvasImage(id, x, y, width, height, grayscale)
 
     fun closeCanvas() = gateway.closeCanvas()
+
+    fun startGlassMic(): Result<Unit> = gateway.startGlassMic()
+
+    fun stopGlassMic() = gateway.stopGlassMic()
+
+    fun showMicTestOnGlass(isMicOn: Boolean, headline: String, detail: String) =
+        gateway.showMicTestOnGlass(isMicOn, headline, detail)
+
+    fun closeGlassToHome() = gateway.closeToHome()
 
     // [TEMP] 後で削除予定: 分割レイアウト検証用
     fun sendDebugLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =

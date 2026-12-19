@@ -65,11 +65,27 @@ fun StudyScreen(
     // [TEMP] 後で削除予定: 分割レイアウト検証画面の切替フラグ
     var showLayoutDebug by remember { mutableStateOf(false) }
     var showGlassLauncher by remember { mutableStateOf(false) }
+    var showMicTest by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.returnToLauncherEvents.collect {
             showGlassLauncher = true
         }
+    }
+
+    if (showMicTest) {
+        BackHandler {
+            viewModel.stopGlassMic()
+            viewModel.closeGlassToHome()
+            showMicTest = false
+        }
+        MicTestScreen(
+            viewModel = viewModel,
+            isGlassConnected = state.isGlassConnected,
+            onRequestAudioPermission = onRequestAudioPermission,
+            onBack = { showMicTest = false },
+        )
+        return
     }
 
     if (showGlassLauncher) {
@@ -138,9 +154,12 @@ fun StudyScreen(
                             )
                         }
                     } else {
+                        TextButton(onClick = { showMicTest = true }) {
+                            Text("マイクテスト")
+                        }
                         // [TEMP] 後で削除予定
                         TextButton(onClick = { showLayoutDebug = true }) {
-                            Text("分割テスト")
+                            Text("分割")
                         }
                     }
                 },

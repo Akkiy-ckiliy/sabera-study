@@ -39,6 +39,9 @@ class SaberaGateway(
     private val _gestureEvents = MutableSharedFlow<GestureType>(extraBufferCapacity = 16)
     val gestureEvents: SharedFlow<GestureType> = _gestureEvents.asSharedFlow()
 
+    private val _micAudioEvents = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+    val micAudioEvents: SharedFlow<ByteArray> = _micAudioEvents.asSharedFlow()
+
     private var activeClient: GlassClient? = null
     private var commandManager: CommandManager? = null
     private var sensorJobs: Job? = null
@@ -87,6 +90,11 @@ class SaberaGateway(
             launch {
                 cm.gestureEvents.collect { gesture ->
                     _gestureEvents.tryEmit(gesture)
+                }
+            }
+            launch {
+                cm.micAudio.collect { pcm ->
+                    _micAudioEvents.tryEmit(pcm)
                 }
             }
         }
@@ -301,6 +309,29 @@ class SaberaGateway(
     fun closeCanvas() {
         withCommandManager("closeCanvas") { cm ->
             cm.closeCanvas()
+        }
+    }
+
+    fun startGlassMic(): Result<Unit> = runLayoutCommand("startMicStreaming") { cm ->
+        cm.startMicStreaming()
+    }
+
+    fun stopGlassMic() {
+        withCommandManager("stopMicStreaming") { cm ->
+            cm.stopMicStreaming()
+        }
+    }
+
+    fun showMicTestOnGlass(isMicOn: Boolean, headline: String, detail: String) {
+        withCommandManager("showMicTestOnGlass") { cm ->
+            val badge = if (isMicOn) "[MIC TEST: ON]" else "[MIC TEST: OFF]"
+            cm.sendLayout(
+                mode = CommandManager.LayoutMode.TOP_BOTTOM,
+                texts = mapOf(
+                    0 to "$badge\n$headline",
+                    1 to detail,
+                ),
+            )
         }
     }
 
