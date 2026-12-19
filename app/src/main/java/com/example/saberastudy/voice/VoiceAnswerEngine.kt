@@ -47,6 +47,9 @@ class VoiceAnswerEngine(
     private var audioReadFd: ParcelFileDescriptor? = null
     private var audioWriteStream: OutputStream? = null
     private var audioPipeClosedCallback: (() -> Unit)? = null
+    private var activeCancelFlag: (() -> Unit)? = null
+    private var autoFinalizeRunnable: Runnable? = null
+    private var silenceTimeoutRunnable: Runnable? = null
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
@@ -73,7 +76,14 @@ class VoiceAnswerEngine(
             recognizer = sr
             var callbackDelivered = false
             var readyDelivered = false
+            var lastPartialText = ""
+            var eofSent = false
             val useExternalPipe = externalPcmFlow != null && supportsExternalAudioSource()
+
+            activeCancelFlag = {
+                callbackDelivered = true
+                cancelTimers()
+            }
 
             fun notifyReadyOnce() {
                 if (readyDelivered || callbackDelivered) return
@@ -86,14 +96,60 @@ class VoiceAnswerEngine(
                 if (callbackDelivered) return
                 callbackDelivered = true
                 isListeningInternal = false
+                cancelTimers()
                 closePipeInternal()
                 onFinished(candidates, errorMessage)
+            }
+
+            // EXTRA_AUDIO_SOURCE パイプは EOF を送るまで onResults が確定しないため、
+            // 発話が途切れたら書き込み側を閉じて即座に最終結果を確定させる
+            fun finishExternalInputAndFinalize() {
+                if (callbackDelivered || eofSent) return
+                eofSent = true
+                cancelTimers()
+                Log.d(TAG, "Closing glass mic pipe to finalize (lastPartial='$lastPartialText')")
+                audioPipeJob?.cancel()
+                audioPipeJob = null
+                runCatching { audioWriteStream?.close() }
+                audioWriteStream = null
+                runCatching { sr.stopListening() }
+
+                // 万一 stopListening 後 1.2 秒以内に onResults が返らなければ lastPartial で確定
+                val fallbackFinal = Runnable {
+                    if (!callbackDelivered) {
+                        if (lastPartialText.isNotBlank()) {
+                            deliverOnce(listOf(lastPartialText), null)
+                        } else {
+                            deliverOnce(emptyList(), "聞き取れませんでした")
+                        }
+                    }
+                }
+                autoFinalizeRunnable = fallbackFinal
+                mainHandler.postDelayed(fallbackFinal, 1200L)
+            }
+
+            fun scheduleAutoFinalizeAfterSpeech() {
+                if (!useExternalPipe || callbackDelivered || eofSent) return
+                autoFinalizeRunnable?.let { mainHandler.removeCallbacks(it) }
+                silenceTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                val r = Runnable { finishExternalInputAndFinalize() }
+                autoFinalizeRunnable = r
+                mainHandler.postDelayed(r, 1100L)
+            }
+
+            fun scheduleInitialSilenceTimeout() {
+                if (!useExternalPipe || callbackDelivered || eofSent) return
+                silenceTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                val r = Runnable { finishExternalInputAndFinalize() }
+                silenceTimeoutRunnable = r
+                mainHandler.postDelayed(r, 7000L)
             }
 
             fun fallbackToPhoneMic(reason: String) {
                 if (callbackDelivered) return
                 Log.w(TAG, "Glass mic EXTRA_AUDIO_SOURCE failed ($reason) -> falling back to phone mic")
                 callbackDelivered = true
+                cancelTimers()
                 closePipeInternal()
                 onExternalMicActive(false)
                 startListening(
@@ -127,8 +183,14 @@ class VoiceAnswerEngine(
                     }
 
                     override fun onError(error: Int) {
-                        Log.d(TAG, "SpeechRecognizer onError: $error (externalPipe=$useExternalPipe)")
+                        if (callbackDelivered) return
+                        Log.d(TAG, "SpeechRecognizer onError: $error (externalPipe=$useExternalPipe, lastPartial='$lastPartialText')")
+                        if (useExternalPipe && lastPartialText.isNotBlank()) {
+                            deliverOnce(listOf(lastPartialText), null)
+                            return
+                        }
                         if (useExternalPipe &&
+                            !eofSent &&
                             error != SpeechRecognizer.ERROR_NO_MATCH &&
                             error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
                             error != SpeechRecognizer.ERROR_NETWORK &&
@@ -156,16 +218,26 @@ class VoiceAnswerEngine(
                             ?.filter { it.isNotBlank() }
                             .orEmpty()
                         Log.d(TAG, "SpeechRecognizer onResults (externalPipe=$useExternalPipe): $matches")
-                        deliverOnce(matches, if (matches.isEmpty()) "聞き取れませんでした" else null)
+                        val effective = if (matches.isNotEmpty()) {
+                            matches
+                        } else if (lastPartialText.isNotBlank()) {
+                            listOf(lastPartialText)
+                        } else {
+                            emptyList()
+                        }
+                        deliverOnce(effective, if (effective.isEmpty()) "聞き取れませんでした" else null)
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
+                        if (callbackDelivered) return
                         val partial = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
                             .orEmpty()
                         if (partial.isNotBlank()) {
+                            lastPartialText = partial
                             onPartial(partial)
+                            scheduleAutoFinalizeAfterSpeech()
                         }
                     }
 
@@ -219,6 +291,7 @@ class VoiceAnswerEngine(
                     return@runOnMain
                 }
                 onExternalMicActive(true)
+                scheduleInitialSilenceTimeout()
             } else {
                 onExternalMicActive(false)
             }
@@ -239,6 +312,9 @@ class VoiceAnswerEngine(
     fun stopListening() {
         runOnMain {
             isListeningInternal = false
+            activeCancelFlag?.invoke()
+            activeCancelFlag = null
+            cancelTimers()
             closePipeInternal()
             runCatching { recognizer?.cancel() }
         }
@@ -249,6 +325,13 @@ class VoiceAnswerEngine(
             destroyInternal()
             ioScope.cancel()
         }
+    }
+
+    private fun cancelTimers() {
+        autoFinalizeRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoFinalizeRunnable = null
+        silenceTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        silenceTimeoutRunnable = null
     }
 
     private fun closePipeInternal() {
@@ -265,6 +348,9 @@ class VoiceAnswerEngine(
 
     private fun destroyInternal() {
         isListeningInternal = false
+        activeCancelFlag?.invoke()
+        activeCancelFlag = null
+        cancelTimers()
         closePipeInternal()
         runCatching {
             recognizer?.cancel()

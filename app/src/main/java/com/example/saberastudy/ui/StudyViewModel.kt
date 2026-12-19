@@ -888,8 +888,16 @@ class StudyViewModel(
             },
             onPartial = { partial ->
                 val cur = _uiState.value
-                if (cur.phase != StudyPhase.QUESTION || cur.currentIndex != cardIndexAtStart) return@startListening
+                if (cur.phase != StudyPhase.QUESTION || cur.currentIndex != cardIndexAtStart || cur.isPaused) {
+                    return@startListening
+                }
                 _uiState.update { it.copy(partialVoiceText = partial) }
+                // 途中認識（partial）の段階で既に正解一致していれば即座に正解確定する（グラス内蔵マイク時の超高速応答）
+                val instantResult = VoiceAnswerEngine.evaluate(card, listOf(partial), null)
+                if (instantResult.isCorrect) {
+                    voiceEngine.stopListening()
+                    showVoiceResultPhase(instantResult)
+                }
             },
             onFinished = { candidates, errorMessage ->
                 val cur = _uiState.value
