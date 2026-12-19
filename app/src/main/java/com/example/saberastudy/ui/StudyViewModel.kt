@@ -971,6 +971,7 @@ class StudyViewModel(
         timerJob = scope.launch {
             while (true) {
                 delay(1000L)
+                if (_screenshotState.value.isCapturing) continue
                 val state = _uiState.value
                 if (state.phase != StudyPhase.QUESTION || state.isPaused || state.mode != StudyMode.AUTO_TIMER) {
                     return@launch

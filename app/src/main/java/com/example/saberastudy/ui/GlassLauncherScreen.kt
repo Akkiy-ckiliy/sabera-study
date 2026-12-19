@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,8 +209,10 @@ fun GlassLauncherScreen(
 
     val targetsRef = remember { MutableStateFlow(targets) }
     val bitmapsRef = remember { MutableStateFlow(targetBitmaps) }
+    val capturingRef = remember { MutableStateFlow(isCapturingScreenshot) }
     targetsRef.value = targets
     bitmapsRef.value = targetBitmaps
+    capturingRef.value = isCapturingScreenshot
 
     // 画面構成が変わったときにグラスキャンバスを再描画するキー
     val screenVersionKey = remember(stage, safePage, state.audioEnabled, state.mode, state.timerSeconds) {
@@ -218,6 +221,10 @@ fun GlassLauncherScreen(
 
     fun executeTargetAction(target: LauncherTarget) {
         if (startedStudy) return
+        val latestUi = viewModel.uiState.value
+        val curTotalPages = ((latestUi.decks.size + DECKS_PER_PAGE - 1) / DECKS_PER_PAGE).coerceAtLeast(1)
+        val curPage = pageIndex.coerceIn(0, curTotalPages - 1)
+
         when (val action = target.action) {
             is TargetAction.PickDeck -> {
                 pickedDeckId = action.deckId
@@ -230,17 +237,19 @@ fun GlassLauncherScreen(
             }
 
             TargetAction.PrevPage -> {
-                pageIndex = (safePage - 1 + totalPages) % totalPages
+                val nextPage = (curPage - 1 + curTotalPages) % curTotalPages
+                pageIndex = nextPage
                 latchedKey = target.key
                 dwellElapsedMs = 0L
-                statusNotice = "ページ ${pageIndex + 1}/$totalPages へ移動"
+                statusNotice = "ページ ${nextPage + 1}/$curTotalPages へ移動"
             }
 
             TargetAction.NextPage -> {
-                pageIndex = (safePage + 1) % totalPages
+                val nextPage = (curPage + 1) % curTotalPages
+                pageIndex = nextPage
                 latchedKey = target.key
                 dwellElapsedMs = 0L
-                statusNotice = "ページ ${pageIndex + 1}/$totalPages へ移動"
+                statusNotice = "ページ ${nextPage + 1}/$curTotalPages へ移動"
             }
 
             TargetAction.CloseLauncher -> {
@@ -250,7 +259,7 @@ fun GlassLauncherScreen(
             }
 
             TargetAction.ToggleAudio -> {
-                val next = !state.audioEnabled
+                val next = !latestUi.audioEnabled
                 viewModel.setAudioEnabled(next)
                 latchedKey = target.key
                 dwellElapsedMs = 0L
@@ -258,7 +267,7 @@ fun GlassLauncherScreen(
             }
 
             TargetAction.ToggleMic -> {
-                val nextMode = if (state.mode == StudyMode.VOICE_ANSWER) {
+                val nextMode = if (latestUi.mode == StudyMode.VOICE_ANSWER) {
                     StudyMode.AUTO_TIMER
                 } else {
                     onRequestAudioPermission()
@@ -271,7 +280,7 @@ fun GlassLauncherScreen(
             }
 
             TargetAction.CycleTimer -> {
-                val idx = TIMER_OPTIONS.indexOf(state.timerSeconds)
+                val idx = TIMER_OPTIONS.indexOf(latestUi.timerSeconds)
                 val nextSec = TIMER_OPTIONS[(idx + 1) % TIMER_OPTIONS.size]
                 viewModel.selectTimerSeconds(nextSec)
                 latchedKey = target.key
@@ -288,9 +297,11 @@ fun GlassLauncherScreen(
             }
 
             TargetAction.StartStudy -> {
-                val deckId = pickedDeck?.id ?: return
+                val deckId = latestUi.decks.firstOrNull { it.id == pickedDeckId }?.id
+                    ?: latestUi.decks.firstOrNull()?.id
+                    ?: return
                 startedStudy = true
-                if (state.mode == StudyMode.VOICE_ANSWER) {
+                if (latestUi.mode == StudyMode.VOICE_ANSWER) {
                     onRequestAudioPermission()
                 }
                 viewModel.closeCanvas()
@@ -298,6 +309,8 @@ fun GlassLauncherScreen(
             }
         }
     }
+
+    val latestExecuteAction by rememberUpdatedState(::executeTargetAction)
 
     DisposableEffect(viewModel) {
         val imuJob = scope.launch {
@@ -309,7 +322,7 @@ fun GlassLauncherScreen(
                     GestureType.SINGLE_TAP -> {
                         val currentTargets = targetsRef.value
                         val t = currentTargets.getOrNull(lockedIndex)
-                        if (t != null) executeTargetAction(t)
+                        if (t != null) latestExecuteAction(t)
                     }
 
                     GestureType.HOLD -> {
@@ -395,7 +408,14 @@ fun GlassLauncherScreen(
 
         while (isActive && !startedStudy) {
             delay(POLL_MS)
+            // スクショ撮影中は BLE 帯域と画面静止を保つため送信を一時停止する
+            if (capturingRef.value) continue
+
             val data = imuFlow.value
+            val latestUi = viewModel.uiState.value
+            val curTotalPages = ((latestUi.decks.size + DECKS_PER_PAGE - 1) / DECKS_PER_PAGE).coerceAtLeast(1)
+            val curPageNumber = pageIndex.coerceIn(0, curTotalPages - 1) + 1
+            val curPickedDeck = latestUi.decks.firstOrNull { it.id == pickedDeckId } ?: latestUi.decks.firstOrNull()
             var center = centerImuRef.value
             if (center == null && data != null) {
                 center = data
@@ -494,12 +514,12 @@ fun GlassLauncherScreen(
                         listOf(
                             buildHudElement(
                                 stage = stage,
-                                pageNumber = safePage + 1,
-                                totalPages = totalPages,
-                                pickedDeck = pickedDeck,
-                                audioEnabled = state.audioEnabled,
-                                isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
-                                timerSeconds = state.timerSeconds,
+                                pageNumber = curPageNumber,
+                                totalPages = curTotalPages,
+                                pickedDeck = curPickedDeck,
+                                audioEnabled = latestUi.audioEnabled,
+                                isVoiceMode = latestUi.mode == StudyMode.VOICE_ANSWER,
+                                timerSeconds = latestUi.timerSeconds,
                                 target = nextTarget,
                                 elapsedMs = 0L,
                                 isLatched = nextTarget?.key == latchedKey,
@@ -534,12 +554,12 @@ fun GlassLauncherScreen(
                         listOf(
                             buildHudElement(
                                 stage = stage,
-                                pageNumber = safePage + 1,
-                                totalPages = totalPages,
-                                pickedDeck = pickedDeck,
-                                audioEnabled = state.audioEnabled,
-                                isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
-                                timerSeconds = state.timerSeconds,
+                                pageNumber = curPageNumber,
+                                totalPages = curTotalPages,
+                                pickedDeck = curPickedDeck,
+                                audioEnabled = latestUi.audioEnabled,
+                                isVoiceMode = latestUi.mode == StudyMode.VOICE_ANSWER,
+                                timerSeconds = latestUi.timerSeconds,
                                 target = activeTarget,
                                 elapsedMs = dwellElapsedMs,
                                 isLatched = false,
@@ -548,7 +568,7 @@ fun GlassLauncherScreen(
                     )
                 }
                 if (dwellElapsedMs >= targetMs) {
-                    executeTargetAction(activeTarget)
+                    latestExecuteAction(activeTarget)
                     lastSentStep = -1
                 }
             } else if (dwellElapsedMs != 0L) {

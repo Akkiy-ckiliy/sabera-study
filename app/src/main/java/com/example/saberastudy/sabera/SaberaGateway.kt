@@ -9,6 +9,7 @@ import app.jigglass.glass.GlassManager
 import app.jigglass.glass.captureScreenshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -333,6 +334,7 @@ class SaberaGateway(
 
     /**
      * SDK 1.3.1: 接続中グラスの表示バッファ（640×480 緑輝度 307,200 バイト）を取得する。
+     * BLE 帯域競合と画面変化による失敗を防ぐため、撮影中のみ IMU 送信を一時停止して静止状態で取得する。
      */
     suspend fun captureGlassScreenshot(): Result<ByteArray> {
         val client = activeClient
@@ -340,11 +342,20 @@ class SaberaGateway(
         if (!client.connected.value) {
             return Result.failure(IllegalStateException("SABERA との接続が切れています。"))
         }
-        return runCatching {
-            client.captureScreenshot()
-                ?: throw IllegalStateException("表示が安定せず画面取得できませんでした（静止状態で再試行してください）")
-        }.onFailure { e ->
+        val cm = commandManager
+        return try {
+            runCatching { cm?.stopImuData() }
+            delay(350L)
+            val pixels = client.captureScreenshot()
+                ?: return Result.failure(
+                    IllegalStateException("表示が安定せず画面取得できませんでした（静止状態で再試行してください）"),
+                )
+            Result.success(pixels)
+        } catch (e: Throwable) {
             Log.w(TAG, "captureScreenshot failed", e)
+            Result.failure(e)
+        } finally {
+            runCatching { cm?.startImuData() }
         }
     }
 
