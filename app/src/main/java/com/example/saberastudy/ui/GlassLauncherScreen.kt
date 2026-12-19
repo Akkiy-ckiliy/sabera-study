@@ -223,16 +223,13 @@ fun GlassLauncherScreen(
     capturingRef.value = isCapturingScreenshot
     frozenRef.value = isLauncherFrozen
 
-    // 正面基準（画面遷移・選択完了のたびに自動リフレッシュ＋長押しで手動リセット）
+    // 正面基準（初回と長押しリセット時のみ更新し、選択・遷移で首の正面がズレないように維持）
     val centerImuRef = remember { MutableStateFlow<CommandManager.ImuData?>(null) }
 
-    fun recenterToCenterBlank() {
-        aimX = CENTER_AIM_X
-        aimY = CENTER_AIM_Y
+    fun resetSelectionAfterAction(latchKey: String? = null) {
         lockedIndex = -1
-        latchedKey = null
+        latchedKey = latchKey
         dwellElapsedMs = 0L
-        centerImuRef.value = imuFlow.value
     }
 
     // 画面構成が変わったときにグラスキャンバスを再描画するキー
@@ -251,21 +248,22 @@ fun GlassLauncherScreen(
                 pickedDeckId = action.deckId
                 viewModel.selectDeck(action.deckId)
                 stage = LauncherStage.CONFIGURE_STUDY
-                recenterToCenterBlank()
+                // 遷移先に同じ座標のボタンがあるため、一度外すまで誤爆しないよう現在位置相当を保護
+                resetSelectionAfterAction(latchKey = if (target.imageId == 0) "cfg_audio" else "cfg_mic")
                 statusNotice = "${target.label} を選択 → 設定へ"
             }
 
             TargetAction.PrevPage -> {
                 val nextPage = (curPage - 1 + curTotalPages) % curTotalPages
                 pageIndex = nextPage
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = target.key)
                 statusNotice = "ページ ${nextPage + 1}/$curTotalPages へ移動"
             }
 
             TargetAction.NextPage -> {
                 val nextPage = (curPage + 1) % curTotalPages
                 pageIndex = nextPage
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = target.key)
                 statusNotice = "ページ ${nextPage + 1}/$curTotalPages へ移動"
             }
 
@@ -278,7 +276,7 @@ fun GlassLauncherScreen(
             TargetAction.ToggleAudio -> {
                 val next = !latestUi.audioEnabled
                 viewModel.setAudioEnabled(next)
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = target.key)
                 statusNotice = if (next) "読み上げを ON にしました" else "読み上げを OFF にしました"
             }
 
@@ -290,32 +288,39 @@ fun GlassLauncherScreen(
                     StudyMode.VOICE_ANSWER
                 }
                 viewModel.selectMode(nextMode)
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = target.key)
                 statusNotice = if (nextMode == StudyMode.VOICE_ANSWER) "マイク音声回答 ON" else "マイク OFF（タイマー）"
             }
 
             TargetAction.OpenTimerPicker -> {
                 stage = LauncherStage.PICK_TIMER
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = "timer_back")
                 statusNotice = "解答時間を 1 / 3 / 5 / 8 秒から選択してください"
             }
 
             is TargetAction.SelectTimerSeconds -> {
                 viewModel.selectTimerSeconds(action.seconds)
                 stage = LauncherStage.CONFIGURE_STUDY
-                recenterToCenterBlank()
+                val sameSpotKey = when (action.seconds) {
+                    1 -> "cfg_audio"
+                    3 -> "cfg_mic"
+                    5 -> "cfg_back"
+                    8 -> "cfg_start"
+                    else -> "cfg_timer"
+                }
+                resetSelectionAfterAction(latchKey = sameSpotKey)
                 statusNotice = "解答時間を ${action.seconds}秒 に設定しました"
             }
 
             TargetAction.BackToConfig -> {
                 stage = LauncherStage.CONFIGURE_STUDY
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = "cfg_timer")
                 statusNotice = "学習設定へ戻りました"
             }
 
             TargetAction.BackToDecks -> {
                 stage = LauncherStage.SELECT_DECK
-                recenterToCenterBlank()
+                resetSelectionAfterAction(latchKey = "page_prev")
                 statusNotice = "科目選択へ戻りました"
             }
 
@@ -389,29 +394,27 @@ fun GlassLauncherScreen(
         }
     }
 
-    // ステージ・ページ・設定が変わるたびにグラスキャンバスを綺麗に再描画し、自動で正面基準を再設定する
+    // ステージ・ページ・設定が変わるたびにグラスキャンバスを綺麗に再描画（正面基準は維持）
     LaunchedEffect(isGlassConnected, screenVersionKey) {
         if (!isGlassConnected || startedStudy) return@LaunchedEffect
 
         val curTargets = targetsRef.value
         val curBitmaps = bitmapsRef.value
 
-        aimX = CENTER_AIM_X
-        aimY = CENTER_AIM_Y
-        lockedIndex = -1
-        latchedKey = null
-        dwellElapsedMs = 0L
-
-        var center = imuFlow.value ?: centerImuRef.value
+        var center = centerImuRef.value ?: imuFlow.value
         var waitCount = 0
         while (center == null && waitCount < 15 && isActive) {
             delay(40L)
             center = imuFlow.value
             waitCount++
         }
-        if (center != null) {
+        if (centerImuRef.value == null && center != null) {
             centerImuRef.value = center
         }
+
+        val initialLocked = findLockedTargetIndex(curTargets, aimX, aimY, -1)
+        lockedIndex = initialLocked
+        dwellElapsedMs = 0L
 
         viewModel.sendCanvas(
             listOf(
@@ -423,29 +426,24 @@ fun GlassLauncherScreen(
                     audioEnabled = state.audioEnabled,
                     isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
                     timerSeconds = state.timerSeconds,
-                    target = null,
+                    target = curTargets.getOrNull(initialLocked),
                     elapsedMs = 0L,
-                    isLatched = false,
+                    isLatched = curTargets.getOrNull(initialLocked)?.key == latchedKey,
                 ),
-                reticleElement(CENTER_AIM_X, CENTER_AIM_Y),
+                reticleElement(aimX, aimY),
             ),
         )
         curTargets.forEachIndexed { idx, target ->
+            val bmp = if (idx == initialLocked) curBitmaps[idx].second else curBitmaps[idx].first
             viewModel.sendCanvasImage(
                 id = target.imageId,
                 x = target.left,
                 y = target.top,
                 width = TARGET_SIZE,
                 height = TARGET_SIZE,
-                grayscale = curBitmaps[idx].first.pixels,
+                grayscale = bmp.pixels,
             )
         }
-        // アイコン転送ラグのあいだに動いた分を吸収するため、描画完了直後の角度を新しい正面中心にする
-        imuFlow.value?.let { latest ->
-            centerImuRef.value = latest
-        }
-        aimX = CENTER_AIM_X
-        aimY = CENTER_AIM_Y
     }
 
     // 連続 IMU 照準ループ＆2〜2.5秒ロックオン決定
