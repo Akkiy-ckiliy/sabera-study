@@ -26,8 +26,13 @@ object GlassCanvasRenderer {
         totalCount: Int,
         questionText: String,
         isPaused: Boolean,
+        isSpeaking: Boolean = false,
     ) {
-        val status = if (isPaused) "[一時停止]" else "${formatTimer(remainingSeconds)} [MIC OFF]"
+        val status = when {
+            isPaused -> "[一時停止]"
+            isSpeaking -> "[読上中] [MIC OFF]"
+            else -> "${formatTimer(remainingSeconds)} [MIC OFF]"
+        }
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
         val bottomRaw = if (isPaused) {
             "一時停止中\n長押し: 中断"

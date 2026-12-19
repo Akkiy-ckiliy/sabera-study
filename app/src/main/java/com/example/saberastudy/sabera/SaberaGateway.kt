@@ -148,6 +148,7 @@ class SaberaGateway(
         totalCount: Int,
         questionText: String,
         isPaused: Boolean,
+        isSpeaking: Boolean = false,
     ) {
         withCommandManager("renderQuestion") { cm ->
             GlassCanvasRenderer.renderQuestion(
@@ -157,6 +158,7 @@ class SaberaGateway(
                 totalCount = totalCount,
                 questionText = questionText,
                 isPaused = isPaused,
+                isSpeaking = isSpeaking,
             )
         }
     }

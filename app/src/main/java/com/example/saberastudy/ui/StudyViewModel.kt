@@ -257,14 +257,31 @@ class StudyViewModel(
     }
 
     fun setAudioEnabled(enabled: Boolean) {
+        val wasSpeaking = _uiState.value.isSpeakingQuestion
         if (!enabled) {
             audioEngine.stopSpeaking()
         }
         _uiState.update {
             it.copy(
                 audioEnabled = enabled,
+                isSpeakingQuestion = if (!enabled) false else it.isSpeakingQuestion,
                 lastGestureLabel = if (enabled) "音声読み上げ ON" else "音声読み上げ OFF (ミュート)",
             )
+        }
+        // 問題読み上げ中にミュートされたら即カウントダウンへ移行
+        val state = _uiState.value
+        if (!enabled && wasSpeaking && state.phase == StudyPhase.QUESTION && !state.isPaused && state.mode == StudyMode.AUTO_TIMER) {
+            val card = state.currentCard
+            if (card != null) {
+                gateway.updateTimer(
+                    remainingSeconds = state.remainingSeconds,
+                    currentNumber = state.currentIndex + 1,
+                    totalCount = state.queue.size,
+                    questionText = card.question,
+                    isPaused = false,
+                )
+            }
+            startCountdownLoop()
         }
     }
 
@@ -415,6 +432,7 @@ class StudyViewModel(
                 phase = StudyPhase.ANSWER_WAIT_JUDGE,
                 remainingSeconds = 0,
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 lastGestureLabel = sourceLabel,
             )
         }
@@ -589,6 +607,7 @@ class StudyViewModel(
                 if (nextPaused) {
                     timerJob?.cancel()
                     audioEngine.stopSpeaking()
+                    _uiState.update { it.copy(isSpeakingQuestion = false) }
                     gateway.updateTimer(
                         remainingSeconds = state.remainingSeconds,
                         currentNumber = state.currentIndex + 1,
@@ -715,17 +734,52 @@ class StudyViewModel(
                 startVoiceListeningForCurrentCard()
             }
         } else {
-            gateway.showQuestion(
-                remainingSeconds = state.remainingSeconds,
-                currentNumber = state.currentIndex + 1,
-                totalCount = state.queue.size,
-                questionText = card.question,
-                isPaused = state.isPaused,
-            )
+            val cardIndexAtStart = state.currentIndex
             if (state.audioEnabled) {
-                audioEngine.speakQuestion(text = card.question, preferEnglish = preferEnglish)
+                // 読み上げ ON 時は問題を最後まで読み終えてからカウントダウンを開始する
+                _uiState.update { it.copy(isSpeakingQuestion = true) }
+                gateway.showQuestion(
+                    remainingSeconds = state.remainingSeconds,
+                    currentNumber = state.currentIndex + 1,
+                    totalCount = state.queue.size,
+                    questionText = card.question,
+                    isPaused = state.isPaused,
+                    isSpeaking = true,
+                )
+                audioEngine.speakQuestion(
+                    text = card.question,
+                    preferEnglish = preferEnglish,
+                    onDone = {
+                        val cur = _uiState.value
+                        if (cur.phase == StudyPhase.QUESTION &&
+                            cur.currentIndex == cardIndexAtStart &&
+                            cur.mode == StudyMode.AUTO_TIMER &&
+                            !cur.isPaused
+                        ) {
+                            _uiState.update { it.copy(isSpeakingQuestion = false) }
+                            gateway.updateTimer(
+                                remainingSeconds = cur.remainingSeconds,
+                                currentNumber = cur.currentIndex + 1,
+                                totalCount = cur.queue.size,
+                                questionText = card.question,
+                                isPaused = false,
+                            )
+                            startCountdownLoop()
+                        }
+                    },
+                )
+            } else {
+                _uiState.update { it.copy(isSpeakingQuestion = false) }
+                gateway.showQuestion(
+                    remainingSeconds = state.remainingSeconds,
+                    currentNumber = state.currentIndex + 1,
+                    totalCount = state.queue.size,
+                    questionText = card.question,
+                    isPaused = state.isPaused,
+                    isSpeaking = false,
+                )
+                startCountdownLoop()
             }
-            startCountdownLoop()
         }
     }
 

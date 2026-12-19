@@ -62,6 +62,7 @@ data class StudyUiState(
     val voiceStatusMessage: String? = null,
     val imuSensitivity: ImuSensitivity = ImuSensitivity.NORMAL,
     val audioEnabled: Boolean = true,
+    val isSpeakingQuestion: Boolean = false,
     val autoListenFlowEnabled: Boolean = false,
     val walkSafetyEnabled: Boolean = true,
     val isWalkingDetected: Boolean = false,

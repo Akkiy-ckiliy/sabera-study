@@ -392,6 +392,7 @@ private fun GlassPreviewCard(state: StudyUiState) {
             val t = when {
                 state.isPaused -> "[MIC OFF / 停止]"
                 state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "[MIC ON]" else "[MIC OFF]"
+                state.isSpeakingQuestion -> "[読上中] [MIC OFF]"
                 else -> "[${state.remainingSeconds.toString().padStart(2, '0')}s] [MIC OFF]"
             }
             "$t  ${state.currentIndex + 1}/${state.queue.size}"
@@ -583,9 +584,9 @@ private fun IdleSetupSection(
         )
 
         if (state.mode == StudyMode.AUTO_TIMER) {
-            Text("自動めくり秒数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text("考える時間（読み上げ終了後の秒数）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(3, 5, 8).forEach { sec ->
+                listOf(1, 3, 5, 8).forEach { sec ->
                     FilterChip(
                         selected = state.timerSeconds == sec,
                         onClick = { onSelectSeconds(sec) },
