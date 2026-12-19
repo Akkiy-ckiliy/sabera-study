@@ -3,6 +3,7 @@ package com.example.saberastudy.ui
 import android.content.Context
 import app.jigglass.glass.CommandManager
 import app.jigglass.glass.GestureType
+import com.example.saberastudy.audio.AudioStudyEngine
 import com.example.saberastudy.model.DeckRepository
 import com.example.saberastudy.model.FlashCard
 import com.example.saberastudy.model.ImuSensitivity
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 class StudyViewModel(
     private val gateway: SaberaGateway,
     private val voiceEngine: VoiceAnswerEngine,
+    private val audioEngine: AudioStudyEngine,
     private val scope: CoroutineScope,
     private val imuDetector: ImuGestureDetector = ImuGestureDetector(),
     private val motionSafetyDetector: MotionSafetyDetector = MotionSafetyDetector(),
@@ -58,6 +60,7 @@ class StudyViewModel(
     private var manualPausedBeforeSafety: Boolean = false
     private var timerJob: Job? = null
     private var voiceAdvanceJob: Job? = null
+    private var listenAdvanceJob: Job? = null
     private var safetyHideJob: Job? = null
     private var lastImuUiUpdateMs: Long = 0L
 
@@ -198,7 +201,9 @@ class StudyViewModel(
 
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         voiceEngine.stopListening()
+        audioEngine.stopSpeaking()
         imuDetector.reset()
 
         val state = _uiState.value
@@ -251,14 +256,43 @@ class StudyViewModel(
         }
     }
 
+    fun setAudioEnabled(enabled: Boolean) {
+        if (!enabled) {
+            audioEngine.stopSpeaking()
+        }
+        _uiState.update {
+            it.copy(
+                audioEnabled = enabled,
+                lastGestureLabel = if (enabled) "音声読み上げ ON" else "音声読み上げ OFF (ミュート)",
+            )
+        }
+    }
+
+    fun setAutoListenFlowEnabled(enabled: Boolean) {
+        listenAdvanceJob?.cancel()
+        _uiState.update {
+            it.copy(
+                autoListenFlowEnabled = enabled,
+                audioEnabled = if (enabled) true else it.audioEnabled,
+                lastGestureLabel = if (enabled) "聞き流し自動送り ON" else "聞き流し自動送り OFF",
+            )
+        }
+        val state = _uiState.value
+        if (enabled && state.phase == StudyPhase.ANSWER_WAIT_JUDGE && !state.isPaused) {
+            scheduleListenAutoAdvance()
+        }
+    }
+
     private fun enterSafetyPause() {
         val state = _uiState.value
         if (state.isSafetyPaused) return
         manualPausedBeforeSafety = state.isPaused
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
         voiceEngine.stopListening()
+        audioEngine.stopSpeaking()
         imuDetector.reset()
 
         _uiState.update {
@@ -334,8 +368,10 @@ class StudyViewModel(
     private fun startSession(cards: List<FlashCard>, isReview: Boolean) {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
         voiceEngine.stopListening()
+        audioEngine.stopSpeaking()
         imuDetector.reset()
         manualPausedBeforeSafety = false
         val duration = _uiState.value.timerSeconds
@@ -370,6 +406,7 @@ class StudyViewModel(
 
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         voiceEngine.stopListening()
         imuDetector.reset()
 
@@ -388,6 +425,34 @@ class StudyViewModel(
             answerText = card.answer,
             isPaused = _uiState.value.isPaused,
         )
+
+        val current = _uiState.value
+        if (current.audioEnabled) {
+            audioEngine.speakAnswer(
+                text = card.answer,
+                onDone = {
+                    if (_uiState.value.autoListenFlowEnabled &&
+                        _uiState.value.phase == StudyPhase.ANSWER_WAIT_JUDGE &&
+                        !_uiState.value.isPaused
+                    ) {
+                        scheduleListenAutoAdvance(delayMs = 1200L)
+                    }
+                },
+            )
+        } else if (current.autoListenFlowEnabled) {
+            scheduleListenAutoAdvance(delayMs = 2400L)
+        }
+    }
+
+    private fun scheduleListenAutoAdvance(delayMs: Long = 1400L) {
+        listenAdvanceJob?.cancel()
+        listenAdvanceJob = scope.launch {
+            delay(delayMs)
+            val cur = _uiState.value
+            if (cur.autoListenFlowEnabled && cur.phase == StudyPhase.ANSWER_WAIT_JUDGE && !cur.isPaused) {
+                advanceCard(isKnown = true, sourceLabel = "聞き流し → 次へ", playFeedbackTone = false)
+            }
+        }
     }
 
     fun retryVoiceListening() {
@@ -429,13 +494,22 @@ class StudyViewModel(
         advanceCard(isKnown = false, sourceLabel = sourceLabel)
     }
 
-    private fun advanceCard(isKnown: Boolean, sourceLabel: String) {
+    private fun advanceCard(
+        isKnown: Boolean,
+        sourceLabel: String,
+        playFeedbackTone: Boolean = true,
+    ) {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         voiceEngine.stopListening()
+        audioEngine.stopSpeaking()
         imuDetector.reset()
 
         val state = _uiState.value
+        if (playFeedbackTone && state.audioEnabled) {
+            if (isKnown) audioEngine.playCorrectTone() else audioEngine.playWeakTone()
+        }
         val currentCard = state.currentCard ?: return
         val nextKnownCount = if (isKnown) state.knownCount + 1 else state.knownCount
         val nextWeakIds = if (isKnown) state.weakCardIds else state.weakCardIds + currentCard.id
@@ -500,6 +574,7 @@ class StudyViewModel(
             if (state.mode == StudyMode.VOICE_ANSWER) {
                 if (nextPaused) {
                     voiceEngine.stopListening()
+                    audioEngine.stopSpeaking()
                     gateway.showVoiceQuestion(
                         currentNumber = state.currentIndex + 1,
                         totalCount = state.queue.size,
@@ -508,11 +583,12 @@ class StudyViewModel(
                         isPaused = true,
                     )
                 } else {
-                    startVoiceListeningForCurrentCard()
+                    renderCurrentQuestionAndStartMode()
                 }
             } else {
                 if (nextPaused) {
                     timerJob?.cancel()
+                    audioEngine.stopSpeaking()
                     gateway.updateTimer(
                         remainingSeconds = state.remainingSeconds,
                         currentNumber = state.currentIndex + 1,
@@ -533,6 +609,12 @@ class StudyViewModel(
             }
         } else if (state.phase == StudyPhase.ANSWER_WAIT_JUDGE) {
             val card = state.currentCard ?: return
+            if (nextPaused) {
+                listenAdvanceJob?.cancel()
+                audioEngine.stopSpeaking()
+            } else if (_uiState.value.autoListenFlowEnabled) {
+                scheduleListenAutoAdvance(delayMs = 1500L)
+            }
             gateway.showAnswer(
                 currentNumber = state.currentIndex + 1,
                 totalCount = state.queue.size,
@@ -546,8 +628,10 @@ class StudyViewModel(
     fun stopSession() {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
         voiceEngine.stopListening()
+        audioEngine.stopSpeaking()
         imuDetector.reset()
         startedFromLauncher = false
         manualPausedBeforeSafety = false
@@ -570,8 +654,10 @@ class StudyViewModel(
         val shouldReturnToLauncher = startedFromLauncher
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
         voiceEngine.stopListening()
+        audioEngine.stopSpeaking()
         imuDetector.reset()
         startedFromLauncher = false
         manualPausedBeforeSafety = false
@@ -598,8 +684,36 @@ class StudyViewModel(
     private fun renderCurrentQuestionAndStartMode() {
         val state = _uiState.value
         val card = state.currentCard ?: return
+        val preferEnglish = state.selectedDeckId == "english_basic"
+
         if (state.mode == StudyMode.VOICE_ANSWER) {
-            startVoiceListeningForCurrentCard()
+            val cardIndexAtStart = state.currentIndex
+            if (state.audioEnabled) {
+                gateway.showVoiceQuestion(
+                    currentNumber = state.currentIndex + 1,
+                    totalCount = state.queue.size,
+                    questionText = card.question,
+                    isListening = false,
+                    isPaused = false,
+                )
+                _uiState.update { it.copy(voiceStatusMessage = "問題読み上げ中...") }
+                audioEngine.speakQuestion(
+                    text = card.question,
+                    preferEnglish = preferEnglish,
+                    onDone = {
+                        val cur = _uiState.value
+                        if (cur.phase == StudyPhase.QUESTION &&
+                            cur.currentIndex == cardIndexAtStart &&
+                            cur.mode == StudyMode.VOICE_ANSWER &&
+                            !cur.isPaused
+                        ) {
+                            startVoiceListeningForCurrentCard()
+                        }
+                    },
+                )
+            } else {
+                startVoiceListeningForCurrentCard()
+            }
         } else {
             gateway.showQuestion(
                 remainingSeconds = state.remainingSeconds,
@@ -608,6 +722,9 @@ class StudyViewModel(
                 questionText = card.question,
                 isPaused = state.isPaused,
             )
+            if (state.audioEnabled) {
+                audioEngine.speakQuestion(text = card.question, preferEnglish = preferEnglish)
+            }
             startCountdownLoop()
         }
     }
@@ -702,13 +819,33 @@ class StudyViewModel(
             errorMessage = result.errorMessage,
         )
 
-        voiceAdvanceJob = scope.launch {
-            delay(2200L)
-            if (_uiState.value.phase == StudyPhase.VOICE_RESULT) {
-                advanceCard(
-                    isKnown = result.isCorrect,
-                    sourceLabel = if (result.isCorrect) "音声正解 → 次へ" else "音声不正解 → 次へ",
-                )
+        if (state.audioEnabled) {
+            if (result.isCorrect) audioEngine.playCorrectTone() else audioEngine.playWeakTone()
+            audioEngine.speakAnswer(
+                text = card.answer,
+                onDone = {
+                    voiceAdvanceJob = scope.launch {
+                        delay(900L)
+                        if (_uiState.value.phase == StudyPhase.VOICE_RESULT) {
+                            advanceCard(
+                                isKnown = result.isCorrect,
+                                sourceLabel = if (result.isCorrect) "音声正解 → 次へ" else "音声不正解 → 次へ",
+                                playFeedbackTone = false,
+                            )
+                        }
+                    }
+                },
+            )
+        } else {
+            voiceAdvanceJob = scope.launch {
+                delay(2200L)
+                if (_uiState.value.phase == StudyPhase.VOICE_RESULT) {
+                    advanceCard(
+                        isKnown = result.isCorrect,
+                        sourceLabel = if (result.isCorrect) "音声正解 → 次へ" else "音声不正解 → 次へ",
+                        playFeedbackTone = false,
+                    )
+                }
             }
         }
     }
@@ -851,8 +988,10 @@ class StudyViewModel(
     fun onDestroy() {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
         voiceEngine.destroy()
+        audioEngine.shutdown()
         gateway.shutdown()
     }
 }

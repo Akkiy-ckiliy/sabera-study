@@ -219,6 +219,8 @@ fun StudyScreen(
                         if (mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
                         viewModel.selectMode(mode)
                     },
+                    onToggleAudio = viewModel::setAudioEnabled,
+                    onToggleAutoListen = viewModel::setAutoListenFlowEnabled,
                     onSelectDeck = viewModel::selectDeck,
                     onSelectSeconds = viewModel::selectTimerSeconds,
                     onStartClick = {
@@ -234,6 +236,8 @@ fun StudyScreen(
                         if (mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
                         viewModel.selectMode(mode)
                     },
+                    onToggleAudio = viewModel::setAudioEnabled,
+                    onToggleAutoListen = viewModel::setAutoListenFlowEnabled,
                     onRevealAnswer = { viewModel.revealAnswer() },
                     onRetryVoice = {
                         onRequestAudioPermission()
@@ -523,6 +527,8 @@ private fun GlassPreviewCard(state: StudyUiState) {
 private fun IdleSetupSection(
     state: StudyUiState,
     onSelectMode: (StudyMode) -> Unit,
+    onToggleAudio: (Boolean) -> Unit,
+    onToggleAutoListen: (Boolean) -> Unit,
     onSelectDeck: (String) -> Unit,
     onSelectSeconds: (Int) -> Unit,
     onStartClick: () -> Unit,
@@ -548,6 +554,33 @@ private fun IdleSetupSection(
                 )
             }
         }
+
+        Text("リスニング・音声設定（スマホ / イヤホン出力）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = state.audioEnabled,
+                onClick = { onToggleAudio(!state.audioEnabled) },
+                label = { Text(if (state.audioEnabled) "読み上げ ON" else "読み上げ OFF") },
+            )
+            if (state.mode == StudyMode.AUTO_TIMER) {
+                FilterChip(
+                    selected = state.autoListenFlowEnabled,
+                    onClick = { onToggleAutoListen(!state.autoListenFlowEnabled) },
+                    label = { Text(if (state.autoListenFlowEnabled) "聞き流し自動送り ON" else "聞き流し自動送り OFF") },
+                )
+            }
+        }
+        Text(
+            text = if (state.autoListenFlowEnabled && state.mode == StudyMode.AUTO_TIMER) {
+                "問題→答えを自動読み上げし、うなずき不要で次々進みます（首振りで苦手登録可）"
+            } else if (state.audioEnabled) {
+                "英単語は英語発音・答えは日本語でスマホ/イヤホンから読み上げます"
+            } else {
+                "完全サイレント（電車内など音を出せない環境向け）"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         if (state.mode == StudyMode.AUTO_TIMER) {
             Text("自動めくり秒数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -638,6 +671,8 @@ private fun DeckOptionCard(
 private fun ActiveStudyControls(
     state: StudyUiState,
     onSwitchMode: (StudyMode) -> Unit,
+    onToggleAudio: (Boolean) -> Unit,
+    onToggleAutoListen: (Boolean) -> Unit,
     onRevealAnswer: () -> Unit,
     onRetryVoice: () -> Unit,
     onSkipVoice: () -> Unit,
@@ -660,6 +695,25 @@ private fun ActiveStudyControls(
                     selected = state.mode == mode,
                     onClick = { onSwitchMode(mode) },
                     label = { Text(mode.label) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = state.audioEnabled,
+                onClick = { onToggleAudio(!state.audioEnabled) },
+                label = { Text(if (state.audioEnabled) "読み上げ ON" else "読み上げ OFF") },
+            )
+            if (state.mode == StudyMode.AUTO_TIMER) {
+                FilterChip(
+                    selected = state.autoListenFlowEnabled,
+                    onClick = { onToggleAutoListen(!state.autoListenFlowEnabled) },
+                    label = { Text(if (state.autoListenFlowEnabled) "聞き流し ON" else "聞き流し OFF") },
                 )
             }
         }

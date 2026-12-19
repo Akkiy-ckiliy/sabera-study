@@ -15,6 +15,7 @@ import app.jigglass.ble.BleCompanionDeviceService
 import app.jigglass.ble.BleDeviceSelector
 import app.jigglass.glass.SdkActivityHost
 import app.jigglass.glass.getGlassManager
+import com.example.saberastudy.audio.AudioStudyEngine
 import com.example.saberastudy.sabera.SaberaGateway
 import com.example.saberastudy.ui.StudyScreen
 import com.example.saberastudy.ui.StudyViewModel
@@ -40,9 +41,11 @@ class MainActivity : ComponentActivity() {
         val manager = getGlassManager(applicationContext)
         val gateway = SaberaGateway(manager = manager, scope = lifecycleScope)
         val voiceEngine = VoiceAnswerEngine(applicationContext)
+        val audioEngine = AudioStudyEngine(applicationContext)
         viewModel = StudyViewModel(
             gateway = gateway,
             voiceEngine = voiceEngine,
+            audioEngine = audioEngine,
             scope = lifecycleScope,
         )
 
