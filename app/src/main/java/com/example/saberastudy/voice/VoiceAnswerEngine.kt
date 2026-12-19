@@ -2,16 +2,28 @@ package com.example.saberastudy.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import com.example.saberastudy.model.FlashCard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import java.io.OutputStream
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.sqrt
 
 data class VoiceMatchResult(
     val recognizedText: String,
@@ -28,13 +40,21 @@ class VoiceAnswerEngine(
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var recognizer: SpeechRecognizer? = null
     private var isListeningInternal = false
+    private var audioPipeJob: Job? = null
+    private var audioReadFd: ParcelFileDescriptor? = null
+    private var audioWriteStream: OutputStream? = null
+    private var audioPipeClosedCallback: (() -> Unit)? = null
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
     fun startListening(
         languageTag: String = "ja-JP",
+        externalPcmFlow: SharedFlow<ByteArray>? = null,
+        onExternalMicActive: (Boolean) -> Unit = {},
+        onAudioPipeClosed: () -> Unit = {},
         onReady: () -> Unit,
         onRmsChanged: (Float) -> Unit = {},
         onPartial: (String) -> Unit,
@@ -42,6 +62,7 @@ class VoiceAnswerEngine(
     ) {
         runOnMain {
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+                onAudioPipeClosed()
                 onFinished(emptyList(), "この端末で音声認識が利用できません")
                 return@runOnMain
             }
@@ -51,25 +72,54 @@ class VoiceAnswerEngine(
             val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
             recognizer = sr
             var callbackDelivered = false
+            var readyDelivered = false
+            val useExternalPipe = externalPcmFlow != null && supportsExternalAudioSource()
+
+            fun notifyReadyOnce() {
+                if (readyDelivered || callbackDelivered) return
+                readyDelivered = true
+                isListeningInternal = true
+                onReady()
+            }
 
             fun deliverOnce(candidates: List<String>, errorMessage: String?) {
                 if (callbackDelivered) return
                 callbackDelivered = true
                 isListeningInternal = false
+                closePipeInternal()
                 onFinished(candidates, errorMessage)
+            }
+
+            fun fallbackToPhoneMic(reason: String) {
+                if (callbackDelivered) return
+                Log.w(TAG, "Glass mic EXTRA_AUDIO_SOURCE failed ($reason) -> falling back to phone mic")
+                callbackDelivered = true
+                closePipeInternal()
+                onExternalMicActive(false)
+                startListening(
+                    languageTag = languageTag,
+                    externalPcmFlow = null,
+                    onExternalMicActive = onExternalMicActive,
+                    onAudioPipeClosed = {},
+                    onReady = onReady,
+                    onRmsChanged = onRmsChanged,
+                    onPartial = onPartial,
+                    onFinished = onFinished,
+                )
             }
 
             sr.setRecognitionListener(
                 object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
-                        isListeningInternal = true
-                        onReady()
+                        notifyReadyOnce()
                     }
 
                     override fun onBeginningOfSpeech() = Unit
                     override fun onRmsChanged(rmsdB: Float) {
-                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        onRmsChanged(normalized)
+                        if (!useExternalPipe) {
+                            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                            onRmsChanged(normalized)
+                        }
                     }
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
                     override fun onEndOfSpeech() {
@@ -77,7 +127,16 @@ class VoiceAnswerEngine(
                     }
 
                     override fun onError(error: Int) {
-                        Log.d(TAG, "SpeechRecognizer onError: $error")
+                        Log.d(TAG, "SpeechRecognizer onError: $error (externalPipe=$useExternalPipe)")
+                        if (useExternalPipe &&
+                            error != SpeechRecognizer.ERROR_NO_MATCH &&
+                            error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
+                            error != SpeechRecognizer.ERROR_NETWORK &&
+                            error != SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                        ) {
+                            fallbackToPhoneMic("error=$error")
+                            return
+                        }
                         val message = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH -> "聞き取れませんでした"
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "発話が検出されませんでした"
@@ -96,7 +155,7 @@ class VoiceAnswerEngine(
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.filter { it.isNotBlank() }
                             .orEmpty()
-                        Log.d(TAG, "SpeechRecognizer onResults: $matches")
+                        Log.d(TAG, "SpeechRecognizer onResults (externalPipe=$useExternalPipe): $matches")
                         deliverOnce(matches, if (matches.isEmpty()) "聞き取れませんでした" else null)
                     }
 
@@ -122,11 +181,57 @@ class VoiceAnswerEngine(
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             }
 
+            if (useExternalPipe && externalPcmFlow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val pipeSetup = runCatching {
+                    val pipe = ParcelFileDescriptor.createPipe()
+                    val readFd = pipe[0]
+                    val writeStream = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+                    audioReadFd = readFd
+                    audioWriteStream = writeStream
+                    audioPipeClosedCallback = onAudioPipeClosed
+
+                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, readFd)
+                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+
+                    var firstChunkSeen = false
+                    audioPipeJob = ioScope.launch {
+                        try {
+                            externalPcmFlow.collect { pcm ->
+                                if (pcm.isEmpty()) return@collect
+                                writeStream.write(pcm)
+                                writeStream.flush()
+                                val rms = computePcm16Rms(pcm)
+                                if (!firstChunkSeen) {
+                                    firstChunkSeen = true
+                                    mainHandler.post { notifyReadyOnce() }
+                                }
+                                mainHandler.post { onRmsChanged(rms) }
+                            }
+                        } catch (e: Throwable) {
+                            Log.d(TAG, "Glass mic pipe writer ended: ${e.message}")
+                        }
+                    }
+                }
+                if (pipeSetup.isFailure) {
+                    fallbackToPhoneMic("pipeSetup=${pipeSetup.exceptionOrNull()?.message}")
+                    return@runOnMain
+                }
+                onExternalMicActive(true)
+            } else {
+                onExternalMicActive(false)
+            }
+
             runCatching {
                 sr.startListening(intent)
             }.onFailure { e ->
                 Log.w(TAG, "startListening failed", e)
-                deliverOnce(emptyList(), "音声認識の開始に失敗: ${e.message}")
+                if (useExternalPipe) {
+                    fallbackToPhoneMic("startListening=${e.message}")
+                } else {
+                    deliverOnce(emptyList(), "音声認識の開始に失敗: ${e.message}")
+                }
             }
         }
     }
@@ -134,6 +239,7 @@ class VoiceAnswerEngine(
     fun stopListening() {
         runOnMain {
             isListeningInternal = false
+            closePipeInternal()
             runCatching { recognizer?.cancel() }
         }
     }
@@ -141,16 +247,46 @@ class VoiceAnswerEngine(
     fun destroy() {
         runOnMain {
             destroyInternal()
+            ioScope.cancel()
         }
+    }
+
+    private fun closePipeInternal() {
+        audioPipeJob?.cancel()
+        audioPipeJob = null
+        runCatching { audioWriteStream?.close() }
+        audioWriteStream = null
+        runCatching { audioReadFd?.close() }
+        audioReadFd = null
+        val cb = audioPipeClosedCallback
+        audioPipeClosedCallback = null
+        cb?.invoke()
     }
 
     private fun destroyInternal() {
         isListeningInternal = false
+        closePipeInternal()
         runCatching {
             recognizer?.cancel()
             recognizer?.destroy()
         }
         recognizer = null
+    }
+
+    private fun computePcm16Rms(pcm: ByteArray): Float {
+        val sampleCount = pcm.size / 2
+        if (sampleCount <= 0) return 0f
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            val norm = sample / 32_768.0
+            sumSq += norm * norm
+            i += 2
+        }
+        return (sqrt(sumSq / sampleCount).toFloat() * 3.5f).coerceIn(0f, 1f)
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -163,6 +299,9 @@ class VoiceAnswerEngine(
 
     companion object {
         private const val TAG = "VoiceAnswerEngine"
+
+        fun supportsExternalAudioSource(): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
         /**
          * 認識候補リストとカードの許容回答を正規化して照合する。

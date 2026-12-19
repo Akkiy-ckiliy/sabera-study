@@ -838,12 +838,16 @@ class StudyViewModel(
         val languageTag = state.selectedDeck?.languageTag ?: "ja-JP"
 
         voiceEngine.stopListening()
+        val tryGlassMic = state.isGlassConnected && VoiceAnswerEngine.supportsExternalAudioSource()
+        val glassMicReady = if (tryGlassMic) gateway.startGlassMic().isSuccess else false
+        var activeSourceLabel = if (glassMicReady) "グラス内蔵マイク" else "スマホマイク"
+
         _uiState.update {
             it.copy(
                 isVoiceListening = false,
                 isSpeakingQuestion = false,
                 partialVoiceText = "",
-                voiceStatusMessage = "マイク起動中...",
+                voiceStatusMessage = "${activeSourceLabel}起動中...",
             )
         }
         gateway.showVoiceQuestion(
@@ -856,6 +860,13 @@ class StudyViewModel(
 
         voiceEngine.startListening(
             languageTag = languageTag,
+            externalPcmFlow = if (glassMicReady) gateway.micAudioEvents else null,
+            onExternalMicActive = { isGlass ->
+                activeSourceLabel = if (isGlass) "グラス内蔵マイク" else "スマホマイク（自動切替）"
+            },
+            onAudioPipeClosed = {
+                if (glassMicReady) gateway.stopGlassMic()
+            },
             onReady = {
                 val cur = _uiState.value
                 if (cur.phase != StudyPhase.QUESTION || cur.currentIndex != cardIndexAtStart || cur.isPaused) {
@@ -864,7 +875,7 @@ class StudyViewModel(
                 _uiState.update {
                     it.copy(
                         isVoiceListening = true,
-                        voiceStatusMessage = "声で答えてください...",
+                        voiceStatusMessage = "声で答えてください（$activeSourceLabel）...",
                     )
                 }
                 gateway.showVoiceQuestion(

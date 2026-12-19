@@ -65,6 +65,8 @@ fun MicTestScreen(
     val speechAvailable = remember { voiceEngine.isAvailable() }
 
     // 1. 連続文字起こしモード（話した文字をそのままグラス＆スマホへ出力し続ける）
+    var useGlassMicForCaption by remember { mutableStateOf(true) }
+    var activeMicSourceLabel by remember { mutableStateOf("待機中") }
     var isContinuousActive by remember { mutableStateOf(false) }
     var isSpeechListening by remember { mutableStateOf(false) }
     var speechRms by remember { mutableFloatStateOf(0f) }
@@ -84,16 +86,26 @@ fun MicTestScreen(
     fun launchOneListeningRound() {
         if (!isContinuousActive) return
         speechRms = 0f
+        val tryGlass = useGlassMicForCaption && isGlassConnected && com.example.saberastudy.voice.VoiceAnswerEngine.supportsExternalAudioSource()
+        val glassStarted = if (tryGlass) viewModel.startGlassMic().isSuccess else false
+        activeMicSourceLabel = if (glassStarted) "SABERA内蔵マイク" else "スマホマイク"
         voiceEngine.startListening(
             languageTag = "ja-JP",
+            externalPcmFlow = if (glassStarted) viewModel.micAudioEvents else null,
+            onExternalMicActive = { isGlass ->
+                activeMicSourceLabel = if (isGlass) "SABERA内蔵マイク" else "スマホマイク（自動切替）"
+            },
+            onAudioPipeClosed = {
+                if (glassStarted) viewModel.stopGlassMic()
+            },
             onReady = {
                 if (!isContinuousActive) return@startListening
                 isSpeechListening = true
-                speechStatus = "● MIC ON：話した言葉をそのまま表示中..."
+                speechStatus = "● MIC ON（$activeMicSourceLabel）：話した言葉をそのまま表示中..."
                 viewModel.showMicTestOnGlass(
                     isMicOn = true,
                     headline = liveText,
-                    detail = "話すとそのまま文字が出ます",
+                    detail = "$activeMicSourceLabel で認識中",
                 )
             },
             onRmsChanged = { level ->
@@ -276,11 +288,31 @@ fun MicTestScreen(
                     }
 
                     Text(
-                        text = "端末の音声認識: ${if (speechAvailable) "利用可能 (OK)" else "利用不可 (NG)"}",
+                        text = "端末の音声認識: ${if (speechAvailable) "利用可能 (OK)" else "利用不可 (NG)"} / 入力: $activeMicSourceLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (speechAvailable) Color(0xFF1B5E20) else MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Bold,
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { useGlassMicForCaption = true },
+                            enabled = !isContinuousActive && isGlassConnected,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (useGlassMicForCaption && isGlassConnected) "● グラスマイク" else "グラスマイク")
+                        }
+                        OutlinedButton(
+                            onClick = { useGlassMicForCaption = false },
+                            enabled = !isContinuousActive,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (!useGlassMicForCaption || !isGlassConnected) "● スマホマイク" else "スマホマイク")
+                        }
+                    }
 
                     Text("マイク音量レベル", style = MaterialTheme.typography.labelMedium)
                     LinearProgressIndicator(
