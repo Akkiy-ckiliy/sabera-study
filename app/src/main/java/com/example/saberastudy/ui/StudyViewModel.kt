@@ -14,8 +14,11 @@ import com.example.saberastudy.sabera.SaberaGateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,6 +43,10 @@ class StudyViewModel(
     val imuEvents = gateway.imuEvents
     val gestureEvents = gateway.gestureEvents
 
+    private val _returnToLauncherEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val returnToLauncherEvents: SharedFlow<Unit> = _returnToLauncherEvents.asSharedFlow()
+
+    private var startedFromLauncher: Boolean = false
     private var timerJob: Job? = null
     private var lastImuUiUpdateMs: Long = 0L
 
@@ -117,6 +124,7 @@ class StudyViewModel(
             GestureType.SINGLE_TAP -> when (state.phase) {
                 StudyPhase.QUESTION -> if (!state.isPaused) revealAnswer(sourceLabel = "タップ → 答え表示")
                 StudyPhase.ANSWER_WAIT_JUDGE -> if (!state.isPaused) onJudgeKnown(sourceLabel = "タップ → 覚えた")
+                StudyPhase.FINISHED -> stopSessionFromGlass()
                 else -> Unit
             }
 
@@ -127,8 +135,8 @@ class StudyViewModel(
             }
 
             GestureType.HOLD -> {
-                if (state.phase == StudyPhase.QUESTION || state.phase == StudyPhase.ANSWER_WAIT_JUDGE) {
-                    togglePause()
+                if (state.phase != StudyPhase.IDLE) {
+                    stopSessionFromGlass()
                 }
             }
         }
@@ -163,12 +171,14 @@ class StudyViewModel(
     fun startSelectedDeck() {
         val deck = _uiState.value.selectedDeck ?: return
         if (deck.cards.isEmpty()) return
+        startedFromLauncher = false
         startSession(cards = deck.cards, isReview = false)
     }
 
-    fun startDeckById(deckId: String) {
+    fun startDeckById(deckId: String, fromLauncher: Boolean = false) {
         val deck = _uiState.value.decks.firstOrNull { it.id == deckId } ?: return
         if (deck.cards.isEmpty()) return
+        startedFromLauncher = fromLauncher
         _uiState.update { it.copy(selectedDeckId = deckId) }
         startSession(cards = deck.cards, isReview = false)
     }
@@ -176,6 +186,7 @@ class StudyViewModel(
     fun startWeakReview() {
         val weakCards = _uiState.value.weakCards
         if (weakCards.isEmpty()) return
+        startedFromLauncher = false
         startSession(cards = weakCards, isReview = true)
     }
 
@@ -329,6 +340,7 @@ class StudyViewModel(
     fun stopSession() {
         timerJob?.cancel()
         imuDetector.reset()
+        startedFromLauncher = false
         _uiState.update {
             it.copy(
                 phase = StudyPhase.IDLE,
@@ -338,6 +350,27 @@ class StudyViewModel(
             )
         }
         gateway.closeToHome()
+    }
+
+    private fun stopSessionFromGlass() {
+        val shouldReturnToLauncher = startedFromLauncher
+        timerJob?.cancel()
+        imuDetector.reset()
+        startedFromLauncher = false
+        _uiState.update {
+            it.copy(
+                phase = StudyPhase.IDLE,
+                isPaused = false,
+                remainingSeconds = it.timerSeconds,
+                lastGestureLabel = if (shouldReturnToLauncher) "長押し → ランチャーへ戻る" else "長押し → 中断",
+            )
+        }
+        if (shouldReturnToLauncher) {
+            gateway.closeLayout()
+            _returnToLauncherEvents.tryEmit(Unit)
+        } else {
+            gateway.closeToHome()
+        }
     }
 
     private fun renderCurrentQuestionAndStartTimer() {

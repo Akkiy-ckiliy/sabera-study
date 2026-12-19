@@ -1,5 +1,6 @@
 package com.example.saberastudy.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,14 +64,24 @@ fun StudyScreen(
     var showLayoutDebug by remember { mutableStateOf(false) }
     var showGlassLauncher by remember { mutableStateOf(false) }
 
+    LaunchedEffect(viewModel) {
+        viewModel.returnToLauncherEvents.collect {
+            showGlassLauncher = true
+        }
+    }
+
     if (showGlassLauncher) {
+        BackHandler {
+            viewModel.closeCanvas()
+            showGlassLauncher = false
+        }
         GlassLauncherScreen(
             viewModel = viewModel,
             isGlassConnected = state.isGlassConnected,
             onAction = { action ->
                 showGlassLauncher = false
                 when (action) {
-                    is LauncherAction.StartDeck -> viewModel.startDeckById(action.deckId)
+                    is LauncherAction.StartDeck -> viewModel.startDeckById(action.deckId, fromLauncher = true)
                     LauncherAction.CloseLauncher -> Unit
                 }
             },
@@ -79,6 +91,10 @@ fun StudyScreen(
     }
 
     if (showLayoutDebug) {
+        BackHandler {
+            viewModel.closeDebugLayout()
+            showLayoutDebug = false
+        }
         LayoutDebugScreen(
             isGlassConnected = state.isGlassConnected,
             onSendLayout = viewModel::sendDebugLayout,
@@ -87,6 +103,10 @@ fun StudyScreen(
             onBack = { showLayoutDebug = false },
         )
         return
+    }
+
+    BackHandler(enabled = state.phase != StudyPhase.IDLE) {
+        viewModel.stopSession()
     }
 
     Scaffold(
@@ -103,9 +123,19 @@ fun StudyScreen(
                     }
                 },
                 actions = {
-                    // [TEMP] 後で削除予定
-                    TextButton(onClick = { showLayoutDebug = true }) {
-                        Text("分割テスト")
+                    if (state.phase != StudyPhase.IDLE) {
+                        TextButton(onClick = { viewModel.stopSession() }) {
+                            Text(
+                                text = if (state.phase == StudyPhase.FINISHED) "戻る" else "中断",
+                                color = Color(0xFFC62828),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    } else {
+                        // [TEMP] 後で削除予定
+                        TextButton(onClick = { showLayoutDebug = true }) {
+                            Text("分割テスト")
+                        }
                     }
                 },
             )
@@ -244,7 +274,7 @@ private fun GlassPreviewCard(state: StudyUiState) {
     }
     val bottomMain = when (state.phase) {
         StudyPhase.IDLE -> "スタートを押すとグラスへ表示されます"
-        StudyPhase.QUESTION -> if (state.isPaused) "長押し: 再開" else "タップ: 答えを見る"
+        StudyPhase.QUESTION -> if (state.isPaused) "一時停止中 / 長押し:中断" else "タップ:答え / 長押し:中断"
         StudyPhase.ANSWER_WAIT_JUDGE -> state.currentCard?.answer.orEmpty()
         StudyPhase.FINISHED -> if (state.weakCardIds.isNotEmpty()) {
             "苦手: ${state.weakCardIds.size}問 (スマホで復習)"
@@ -255,8 +285,8 @@ private fun GlassPreviewCard(state: StudyUiState) {
     val bottomSub = when (state.phase) {
         StudyPhase.IDLE -> "オートタイマー ${state.timerSeconds}秒 / うなずき・首振り対応"
         StudyPhase.QUESTION -> ""
-        StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき:OK / 首振り:苦手"
-        StudyPhase.FINISHED -> "お疲れさまでした！"
+        StudyPhase.ANSWER_WAIT_JUDGE -> "頷:OK / 振:苦手 / 長押:中断"
+        StudyPhase.FINISHED -> "タップ/長押し: 戻る"
     }
 
     val neonGreen = Color(0xFF69F0AE)
@@ -493,8 +523,10 @@ private fun ActiveStudyControls(
             OutlinedButton(
                 onClick = onStop,
                 modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFC62828)),
+                border = BorderStroke(1.dp, Color(0xFFC62828)),
             ) {
-                Text("終了してホームへ")
+                Text("中断して戻る", fontWeight = FontWeight.Bold)
             }
         }
     }

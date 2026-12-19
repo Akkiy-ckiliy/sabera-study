@@ -28,7 +28,7 @@ object GlassCanvasRenderer {
     ) {
         val status = if (isPaused) "[一時停止]" else formatTimer(remainingSeconds)
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = if (isPaused) "長押し: 再開" else "タップ: 答えを見る"
+        val bottomRaw = if (isPaused) "一時停止中 / 長押し:中断" else "タップ:答え / 長押し:中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayout(
@@ -63,7 +63,7 @@ object GlassCanvasRenderer {
     ) {
         val status = if (isPaused) "[一時停止]" else "[答え]"
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = "$answerText\nうなずき:OK / 首振り:苦手"
+        val bottomRaw = "$answerText\n頷:OK / 振:苦手 / 長押:中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayoutTexts(
@@ -84,7 +84,7 @@ object GlassCanvasRenderer {
     ) {
         val status = if (isPaused) "[一時停止]" else "[答え]"
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = "$answerText\nうなずき:OK / 首振り:苦手"
+        val bottomRaw = "$answerText\n頷:OK / 振:苦手 / 長押:中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayout(
@@ -104,9 +104,9 @@ object GlassCanvasRenderer {
     ) {
         val topRaw = "[完了]  $totalCount/$totalCount\n覚えた: $knownCount / $totalCount"
         val bottomRaw = if (weakCount > 0) {
-            "苦手: ${weakCount}問 (スマホで復習)\nお疲れさまでした！"
+            "苦手: ${weakCount}問 (スマホで復習)\nタップ/長押し: 戻る"
         } else {
-            "全問クリア！\nお疲れさまでした！"
+            "全問クリア！\nタップ/長押し: 戻る"
         }
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
