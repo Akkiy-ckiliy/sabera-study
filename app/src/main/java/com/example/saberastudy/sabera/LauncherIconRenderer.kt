@@ -24,9 +24,9 @@ data class LauncherIconBitmap(
 )
 
 /**
- * FPS ターゲット風の丸型アイコンを生成する（3bit 8階調グレースケール対応）。
- * - 通常時:   薄い背景 + ターゲット円 + 4方向エイム目盛り
- * - ロックオン: 四隅ロックオンブラケット (┌ ┐ └ ┘) + 白塗り反転円
+ * SABERA の単色透過ディスプレイ向けに、塗りつぶしを使わず「縁と飛び出し感」で表現する FPS ターゲットアイコン。
+ * - 非選択時:   やや小ぶり＆控えめな輝度の細い縁（奥にある表現）
+ * - ロックオン: 拡大＋最大輝度の太い二重縁＋立体オフセット弧＋四隅ブラケット（手前に飛び出して光る表現）
  */
 object LauncherIconRenderer {
 
@@ -38,30 +38,47 @@ object LauncherIconRenderer {
     ): LauncherIconBitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        // 黒 = 完全透過（塗りつぶしを一切使わないことで照準やアイコンが埋もれない）
         canvas.drawColor(Color.BLACK)
 
         val cx = size / 2f
         val cy = size / 2f
-        val ringRadius = size / 2f - 8f
 
-        val fillPaint = Paint().apply {
-            isAntiAlias = true
-            style = Paint.Style.FILL
-        }
         val strokePaint = Paint().apply {
             isAntiAlias = true
             style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.SQUARE
-            strokeJoin = Paint.Join.MITER
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
 
         val ink: Int
+        val symbolScale: Float
+        val labelScale: Float
+        val offsetY: Float
+
         if (focused) {
-            // 四隅のロックオン・ブラケット (FPS ターゲットロック風)
+            // 手前にポンッと浮き上がるように少し上にずらし、半径も大きくする
+            val popCx = cx - 1f
+            val popCy = cy - 1.5f
+            val outerR = size / 2f - 7.5f
+
+            // 1. 右下の立体リム弧（手前に飛び出して浮いている奥行き表現）
+            strokePaint.color = Color.rgb(110, 110, 110)
+            strokePaint.strokeWidth = 2.6f
+            val shadowRect = RectF(
+                popCx - outerR + 3.5f,
+                popCy - outerR + 3.5f,
+                popCx + outerR + 3.5f,
+                popCy + outerR + 3.5f,
+            )
+            canvas.drawArc(shadowRect, 15f, 90f, false, strokePaint)
+
+            // 2. 四隅のロックオン・ブラケット（最大輝度）
             strokePaint.color = Color.WHITE
-            strokePaint.strokeWidth = 3.2f
-            val m = 3f
-            val corner = size * 0.22f
+            strokePaint.strokeWidth = 3.0f
+            strokePaint.strokeCap = Paint.Cap.SQUARE
+            val m = 2.5f
+            val corner = size * 0.21f
             // 左上
             canvas.drawLine(m, m, m + corner, m, strokePaint)
             canvas.drawLine(m, m, m, m + corner, strokePaint)
@@ -75,45 +92,55 @@ object LauncherIconRenderer {
             canvas.drawLine(size - m, size - m, size - m - corner, size - m, strokePaint)
             canvas.drawLine(size - m, size - m, size - m, size - m - corner, strokePaint)
 
-            // 内側の白塗りターゲット円
-            fillPaint.color = Color.WHITE
-            canvas.drawCircle(cx, cy, ringRadius, fillPaint)
-            ink = Color.BLACK
-        } else {
-            // うっすらした背景円 + 外枠リング + 上下左右の的ティックマーク
-            fillPaint.color = Color.rgb(32, 32, 32)
-            canvas.drawCircle(cx, cy, ringRadius, fillPaint)
+            // 3. 太い外周リング（最大輝度）＋ 内側の細い二重リング（中間輝度）
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 3.6f
+            canvas.drawCircle(popCx, popCy, outerR, strokePaint)
 
-            strokePaint.color = Color.rgb(210, 210, 210)
-            strokePaint.strokeWidth = 2.4f
-            canvas.drawCircle(cx, cy, ringRadius, strokePaint)
-
-            val tickInner = ringRadius - 3f
-            val tickOuter = ringRadius + 5f
             strokePaint.color = Color.rgb(160, 160, 160)
-            strokePaint.strokeWidth = 2f
-            // 上・下・左・右の照準目盛り
+            strokePaint.strokeWidth = 1.4f
+            canvas.drawCircle(popCx, popCy, outerR - 5.0f, strokePaint)
+
+            ink = Color.WHITE
+            symbolScale = 0.22f
+            labelScale = 0.175f
+            offsetY = -1.5f
+        } else {
+            // 非選択時：やや小ぶり＆控えめな輝度の縁＋4方向目盛り（奥に引っ込んだ表現）
+            val restR = size / 2f - 13.5f
+            strokePaint.color = Color.rgb(155, 155, 155)
+            strokePaint.strokeWidth = 2.0f
+            canvas.drawCircle(cx, cy, restR, strokePaint)
+
+            val tickInner = restR - 2.5f
+            val tickOuter = restR + 4.5f
+            strokePaint.color = Color.rgb(125, 125, 125)
+            strokePaint.strokeWidth = 1.8f
             canvas.drawLine(cx, cy - tickOuter, cx, cy - tickInner, strokePaint)
             canvas.drawLine(cx, cy + tickInner, cx, cy + tickOuter, strokePaint)
             canvas.drawLine(cx - tickOuter, cy, cx - tickInner, cy, strokePaint)
             canvas.drawLine(cx + tickInner, cy, cx + tickOuter, cy, strokePaint)
 
-            ink = Color.WHITE
+            ink = Color.rgb(190, 190, 190)
+            symbolScale = 0.185f
+            labelScale = 0.15f
+            offsetY = 0f
         }
 
         // 上側（ピクトグラム）
-        val iconCenterY = size * 0.41f
-        drawSymbol(canvas, type, cx, iconCenterY, size * 0.21f, ink)
+        val iconCenterY = size * 0.41f + offsetY
+        drawSymbol(canvas, type, cx, iconCenterY, size * symbolScale, ink, focused)
 
         // 下側（短ラベル）
         val labelPaint = Paint().apply {
             color = ink
-            textSize = size * 0.165f
+            textSize = size * labelScale
             textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
+            isFakeBoldText = focused
             isAntiAlias = true
         }
-        val labelY = size * 0.75f - (labelPaint.descent() + labelPaint.ascent()) / 2f
+        val labelY = size * 0.74f + offsetY - (labelPaint.descent() + labelPaint.ascent()) / 2f
         canvas.drawText(shortLabel, cx, labelY, labelPaint)
 
         val colors = IntArray(size * size)
@@ -137,11 +164,12 @@ object LauncherIconRenderer {
         cy: Float,
         r: Float,
         ink: Int,
+        focused: Boolean,
     ) {
         val stroke = Paint().apply {
             color = ink
             style = Paint.Style.STROKE
-            strokeWidth = 3.2f
+            strokeWidth = if (focused) 3.4f else 2.5f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             isAntiAlias = true
@@ -162,15 +190,15 @@ object LauncherIconRenderer {
                 canvas.drawRoundRect(leftLens, 4f, 4f, stroke)
                 canvas.drawRoundRect(rightLens, 4f, 4f, stroke)
                 canvas.drawLine(cx - gap / 2f, cy - lensH * 0.1f, cx + gap / 2f, cy - lensH * 0.1f, stroke)
-                canvas.drawCircle(rightLens.centerX(), rightLens.centerY(), 2.6f, fill)
+                canvas.drawCircle(rightLens.centerX(), rightLens.centerY(), if (focused) 2.8f else 2.2f, fill)
             }
 
             LauncherIconType.ENGLISH -> {
                 val textPaint = Paint().apply {
                     color = ink
-                    textSize = r * 1.35f
+                    textSize = r * 1.38f
                     textAlign = Paint.Align.CENTER
-                    isFakeBoldText = true
+                    isFakeBoldText = focused
                     isAntiAlias = true
                 }
                 val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -181,9 +209,9 @@ object LauncherIconRenderer {
                 val topY = cy - r * 0.65f
                 val midY = cy - r * 0.20f
                 val botY = cy + r * 0.72f
-                stroke.strokeWidth = 3.8f
+                stroke.strokeWidth = if (focused) 3.8f else 3.0f
                 canvas.drawLine(cx - r * 0.95f, topY, cx + r * 0.95f, topY, stroke)
-                stroke.strokeWidth = 2.8f
+                stroke.strokeWidth = if (focused) 2.8f else 2.2f
                 canvas.drawLine(cx - r * 0.75f, midY, cx + r * 0.75f, midY, stroke)
                 canvas.drawLine(cx - r * 0.48f, topY, cx - r * 0.54f, botY, stroke)
                 canvas.drawLine(cx + r * 0.48f, topY, cx + r * 0.54f, botY, stroke)
@@ -193,9 +221,9 @@ object LauncherIconRenderer {
             LauncherIconType.CODE -> {
                 val textPaint = Paint().apply {
                     color = ink
-                    textSize = r * 1.15f
+                    textSize = r * 1.18f
                     textAlign = Paint.Align.CENTER
-                    isFakeBoldText = true
+                    isFakeBoldText = focused
                     isAntiAlias = true
                 }
                 val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -204,7 +232,7 @@ object LauncherIconRenderer {
 
             LauncherIconType.CLOSE -> {
                 val d = r * 0.56f
-                stroke.strokeWidth = 3.8f
+                stroke.strokeWidth = if (focused) 3.8f else 2.8f
                 canvas.drawLine(cx - d, cy - d, cx + d, cy + d, stroke)
                 canvas.drawLine(cx + d, cy - d, cx - d, cy + d, stroke)
             }
