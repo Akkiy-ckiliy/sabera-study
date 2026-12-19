@@ -1,0 +1,223 @@
+package com.example.saberastudy.sabera
+
+import android.content.Context
+import android.util.Log
+import app.jigglass.glass.CommandManager
+import app.jigglass.glass.GestureType
+import app.jigglass.glass.GlassClient
+import app.jigglass.glass.GlassManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class ConnectionSnapshot(
+    val isConnected: Boolean = false,
+    val isConnecting: Boolean = false,
+    val deviceName: String? = null,
+    val message: String? = null,
+)
+
+/**
+ * Sabera App SDK の呼び出しを集約し、接続管理・IMU 購読・タッチイベント購読・キャンバス描画を提供する。
+ */
+class SaberaGateway(
+    private val manager: GlassManager,
+    private val scope: CoroutineScope,
+) {
+    private val _connection = MutableStateFlow(ConnectionSnapshot())
+    val connection: StateFlow<ConnectionSnapshot> = _connection.asStateFlow()
+
+    private val _imuEvents = MutableSharedFlow<CommandManager.ImuData>(extraBufferCapacity = 64)
+    val imuEvents: SharedFlow<CommandManager.ImuData> = _imuEvents.asSharedFlow()
+
+    private val _gestureEvents = MutableSharedFlow<GestureType>(extraBufferCapacity = 16)
+    val gestureEvents: SharedFlow<GestureType> = _gestureEvents.asSharedFlow()
+
+    private var activeClient: GlassClient? = null
+    private var commandManager: CommandManager? = null
+    private var sensorJobs: Job? = null
+
+    init {
+        scope.launch {
+            manager.connectedDevice.collect { client ->
+                handleClientChanged(client)
+            }
+        }
+    }
+
+    private fun handleClientChanged(client: GlassClient?) {
+        sensorJobs?.cancel()
+        sensorJobs = null
+
+        if (client == null) {
+            activeClient = null
+            commandManager = null
+            _connection.value = ConnectionSnapshot(
+                isConnected = false,
+                isConnecting = false,
+                deviceName = null,
+                message = "未接続（スマホ単体プレビューでも動作します）",
+            )
+            return
+        }
+
+        activeClient = client
+        val cm = client.createCommandManager()
+        commandManager = cm
+
+        _connection.value = ConnectionSnapshot(
+            isConnected = true,
+            isConnecting = false,
+            deviceName = client.deviceName ?: client.deviceIdentifier,
+            message = "SABERA に接続しました",
+        )
+
+        sensorJobs = scope.launch {
+            launch {
+                cm.imuData.collect { data ->
+                    _imuEvents.tryEmit(data)
+                }
+            }
+            launch {
+                cm.gestureEvents.collect { gesture ->
+                    _gestureEvents.tryEmit(gesture)
+                }
+            }
+        }
+
+        runCatching {
+            cm.startImuData()
+        }.onFailure { e ->
+            Log.w(TAG, "startImuData failed", e)
+        }
+    }
+
+    fun requestConnect(activityContext: Context) {
+        scope.launch {
+            _connection.value = _connection.value.copy(
+                isConnecting = true,
+                message = "SABERA を検索中...",
+            )
+            runCatching {
+                manager.showAutomaticSelectionDialog(activityContext)
+            }.onFailure { e ->
+                Log.w(TAG, "showAutomaticSelectionDialog failed", e)
+                _connection.value = _connection.value.copy(
+                    isConnecting = false,
+                    message = "接続エラー: ${e.message ?: "デバイス選択に失敗しました"}",
+                )
+            }
+        }
+    }
+
+    fun disconnect() {
+        val client = activeClient ?: return
+        scope.launch {
+            runCatching {
+                commandManager?.let { cm ->
+                    cm.stopImuData()
+                    GlassCanvasRenderer.closeToHome(cm)
+                }
+                manager.disconnect(client)
+            }.onFailure { e ->
+                Log.w(TAG, "disconnect failed", e)
+                _connection.value = _connection.value.copy(
+                    message = "切断エラー: ${e.message}",
+                )
+            }
+        }
+    }
+
+    fun showQuestion(
+        remainingSeconds: Int,
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        isPaused: Boolean,
+    ) {
+        withCommandManager("renderQuestion") { cm ->
+            GlassCanvasRenderer.renderQuestion(
+                commandManager = cm,
+                remainingSeconds = remainingSeconds,
+                currentNumber = currentNumber,
+                totalCount = totalCount,
+                questionText = questionText,
+                isPaused = isPaused,
+            )
+        }
+    }
+
+    fun updateTimer(remainingSeconds: Int, isPaused: Boolean) {
+        withCommandManager("updateTimerOnly") { cm ->
+            GlassCanvasRenderer.updateTimerOnly(cm, remainingSeconds, isPaused)
+        }
+    }
+
+    fun showAnswer(answerText: String, isPaused: Boolean) {
+        withCommandManager("renderAnswer") { cm ->
+            GlassCanvasRenderer.renderAnswer(cm, answerText, isPaused)
+        }
+    }
+
+    fun showFullAnswerScreen(
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        answerText: String,
+        isPaused: Boolean,
+    ) {
+        withCommandManager("renderFullAnswerScreen") { cm ->
+            GlassCanvasRenderer.renderFullAnswerScreen(
+                commandManager = cm,
+                currentNumber = currentNumber,
+                totalCount = totalCount,
+                questionText = questionText,
+                answerText = answerText,
+                isPaused = isPaused,
+            )
+        }
+    }
+
+    fun showFinished(knownCount: Int, totalCount: Int, weakCount: Int) {
+        withCommandManager("renderFinished") { cm ->
+            GlassCanvasRenderer.renderFinished(cm, knownCount, totalCount, weakCount)
+        }
+    }
+
+    fun closeToHome() {
+        withCommandManager("closeToHome") { cm ->
+            GlassCanvasRenderer.closeToHome(cm)
+        }
+    }
+
+    fun shutdown() {
+        sensorJobs?.cancel()
+        sensorJobs = null
+        commandManager?.let { cm ->
+            runCatching {
+                cm.stopImuData()
+                GlassCanvasRenderer.closeToHome(cm)
+            }
+        }
+    }
+
+    private inline fun withCommandManager(actionName: String, block: (CommandManager) -> Unit) {
+        val cm = commandManager ?: return
+        if (activeClient?.connected?.value == false) return
+        runCatching {
+            block(cm)
+        }.onFailure { e ->
+            Log.w(TAG, "$actionName failed", e)
+        }
+    }
+
+    private companion object {
+        const val TAG = "SaberaGateway"
+    }
+}

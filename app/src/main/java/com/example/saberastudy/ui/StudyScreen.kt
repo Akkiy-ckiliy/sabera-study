@@ -1,0 +1,550 @@
+package com.example.saberastudy.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.saberastudy.model.ImuSensitivity
+import com.example.saberastudy.model.StudyDeck
+import com.example.saberastudy.model.StudyPhase
+import com.example.saberastudy.model.StudyUiState
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StudyScreen(
+    viewModel: StudyViewModel,
+    onConnectClick: () -> Unit,
+) {
+    val state by viewModel.uiState.collectAsState()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("SABERA Study", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "完全ハンズフリー暗記グラス",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ConnectionCard(
+                state = state,
+                onConnectClick = onConnectClick,
+                onDisconnectClick = { viewModel.disconnectGlass() },
+            )
+
+            GlassPreviewCard(state = state)
+
+            when (state.phase) {
+                StudyPhase.IDLE -> IdleSetupSection(
+                    state = state,
+                    onSelectDeck = viewModel::selectDeck,
+                    onSelectSeconds = viewModel::selectTimerSeconds,
+                    onStartClick = viewModel::startSelectedDeck,
+                )
+
+                StudyPhase.QUESTION, StudyPhase.ANSWER_WAIT_JUDGE -> ActiveStudyControls(
+                    state = state,
+                    onRevealAnswer = { viewModel.revealAnswer() },
+                    onKnown = { viewModel.onJudgeKnown() },
+                    onWeak = { viewModel.onJudgeWeak() },
+                    onTogglePause = { viewModel.togglePause() },
+                    onStop = { viewModel.stopSession() },
+                )
+
+                StudyPhase.FINISHED -> FinishedResultSection(
+                    state = state,
+                    onReviewWeak = { viewModel.startWeakReview() },
+                    onRetryDeck = { viewModel.startSelectedDeck() },
+                    onBackToHome = { viewModel.stopSession() },
+                )
+            }
+
+            ImuDebugAndSensitivityCard(
+                state = state,
+                onSelectSensitivity = viewModel::selectImuSensitivity,
+            )
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ConnectionCard(
+    state: StudyUiState,
+    onConnectClick: () -> Unit,
+    onDisconnectClick: () -> Unit,
+) {
+    val statusColor = when {
+        state.isGlassConnected -> Color(0xFF1B5E20)
+        state.isConnecting -> Color(0xFFE65100)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusLabel = when {
+        state.isGlassConnected -> "接続済み: ${state.connectedDeviceName ?: "SABERA"}"
+        state.isConnecting -> "接続中..."
+        else -> "未接続"
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor,
+                )
+                state.connectionMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (state.isGlassConnected) {
+                OutlinedButton(onClick = onDisconnectClick) {
+                    Text("切断")
+                }
+            } else {
+                Button(
+                    onClick = onConnectClick,
+                    enabled = !state.isConnecting,
+                ) {
+                    Text(if (state.isConnecting) "検索中" else "SABERA接続")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassPreviewCard(state: StudyUiState) {
+    val topLeft = when (state.phase) {
+        StudyPhase.IDLE -> "[ READY ]"
+        StudyPhase.QUESTION -> if (state.isPaused) "[ 一時停止 ]" else "[ ${state.remainingSeconds.toString().padStart(2, '0')}s ]"
+        StudyPhase.ANSWER_WAIT_JUDGE -> if (state.isPaused) "[ 一時停止 ]" else "[ 答え ]"
+        StudyPhase.FINISHED -> "[ 完了 ]"
+    }
+    val topRight = when (state.phase) {
+        StudyPhase.IDLE -> state.selectedDeck?.let { "${it.cards.size} 問" } ?: ""
+        StudyPhase.FINISHED -> "${state.queue.size} / ${state.queue.size}"
+        else -> "${state.currentIndex + 1} / ${state.queue.size}"
+    }
+    val mainLine = when (state.phase) {
+        StudyPhase.IDLE -> state.selectedDeck?.title ?: "デッキを選択"
+        StudyPhase.FINISHED -> "覚えた: ${state.knownCount} / ${state.queue.size}"
+        else -> state.currentCard?.question.orEmpty()
+    }
+    val answerLine = when (state.phase) {
+        StudyPhase.IDLE -> "スタートを押すとグラスへ表示されます"
+        StudyPhase.QUESTION -> ""
+        StudyPhase.ANSWER_WAIT_JUDGE -> state.currentCard?.answer.orEmpty()
+        StudyPhase.FINISHED -> if (state.weakCardIds.isNotEmpty()) {
+            "苦手: ${state.weakCardIds.size}問（スマホで復習）"
+        } else {
+            "全問クリア！"
+        }
+    }
+    val guideLine = when (state.phase) {
+        StudyPhase.IDLE -> "オートタイマー ${state.timerSeconds}秒 / うなずき・首振り対応"
+        StudyPhase.QUESTION -> if (state.isPaused) "長押し: 再開" else "タップ: 今すぐ答えを見る"
+        StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき: OK   首振り: 苦手"
+        StudyPhase.FINISHED -> "お疲れさまでした！"
+    }
+
+    val neonGreen = Color(0xFF69F0AE)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0A0F0D), RoundedCornerShape(12.dp))
+            .border(1.dp, neonGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(14.dp),
+    ) {
+        Text(
+            text = "SABERA グラス表示プレビュー (576×360)",
+            color = neonGreen.copy(alpha = 0.65f),
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = topLeft,
+                color = neonGreen,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+            )
+            Text(
+                text = topRight,
+                color = neonGreen,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = mainLine,
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (answerLine.isNotEmpty()) {
+                Text(
+                    text = answerLine,
+                    color = neonGreen,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider(color = neonGreen.copy(alpha = 0.2f))
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = guideLine,
+            color = neonGreen.copy(alpha = 0.85f),
+            fontSize = 12.sp,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun IdleSetupSection(
+    state: StudyUiState,
+    onSelectDeck: (String) -> Unit,
+    onSelectSeconds: (Int) -> Unit,
+    onStartClick: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("自動めくり秒数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(3, 5, 8).forEach { sec ->
+                FilterChip(
+                    selected = state.timerSeconds == sec,
+                    onClick = { onSelectSeconds(sec) },
+                    label = { Text("${sec}秒") },
+                )
+            }
+        }
+
+        Text("暗記デッキを選択", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        state.decks.forEach { deck ->
+            DeckOptionCard(
+                deck = deck,
+                selected = deck.id == state.selectedDeck?.id,
+                onClick = { onSelectDeck(deck.id) },
+            )
+        }
+
+        Button(
+            onClick = onStartClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
+        ) {
+            Text("学習スタート", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun DeckOptionCard(
+    deck: StudyDeck,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(deck.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    deck.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = if (selected) "選択中" else "${deck.cards.size}問",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveStudyControls(
+    state: StudyUiState,
+    onRevealAnswer: () -> Unit,
+    onKnown: () -> Unit,
+    onWeak: () -> Unit,
+    onTogglePause: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "手動操作（デモ保険・スマホ操作）",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+
+        if (state.phase == StudyPhase.QUESTION) {
+            Button(
+                onClick = onRevealAnswer,
+                enabled = !state.isPaused,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+            ) {
+                Text("今すぐ答えを表示", fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onKnown,
+                    enabled = !state.isPaused,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                ) {
+                    Text("覚えた (うなずき)", fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = onWeak,
+                    enabled = !state.isPaused,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                ) {
+                    Text("苦手 (首振り)", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = onTogglePause,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (state.isPaused) "再開する" else "一時停止")
+            }
+            OutlinedButton(
+                onClick = onStop,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("終了してホームへ")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinishedResultSection(
+    state: StudyUiState,
+    onReviewWeak: () -> Unit,
+    onRetryDeck: () -> Unit,
+    onBackToHome: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("学習結果", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("覚えた: ${state.knownCount} / ${state.queue.size} 問")
+                Text("要復習（苦手）: ${state.weakCardIds.size} 問")
+            }
+        }
+
+        if (state.weakCards.isNotEmpty()) {
+            Button(
+                onClick = onReviewWeak,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+            ) {
+                Text("苦手だけもう一周 (${state.weakCards.size}問)", fontWeight = FontWeight.Bold)
+            }
+
+            Text("苦手ワード一覧", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            state.weakCards.forEach { card ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(card.question, fontWeight = FontWeight.Bold)
+                        Text(card.answer, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(onClick = onRetryDeck, modifier = Modifier.weight(1f)) {
+                Text("もう一度")
+            }
+            OutlinedButton(onClick = onBackToHome, modifier = Modifier.weight(1f)) {
+                Text("デッキ選択へ")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImuDebugAndSensitivityCard(
+    state: StudyUiState,
+    onSelectSensitivity: (ImuSensitivity) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("IMU ジェスチャー設定・モニタ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ImuSensitivity.entries.forEach { sensitivity ->
+                    FilterChip(
+                        selected = state.imuSensitivity == sensitivity,
+                        onClick = { onSelectSensitivity(sensitivity) },
+                        label = { Text(sensitivity.label) },
+                    )
+                }
+            }
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "Pitch: %+5.1f°   Yaw: %+6.1f°   直近: %s",
+                    state.latestPitch,
+                    state.latestYaw,
+                    state.lastGestureLabel,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                text = "※ うなずき/首振りは「答え表示中」のみ反応します",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

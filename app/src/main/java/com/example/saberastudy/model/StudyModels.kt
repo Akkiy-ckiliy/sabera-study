@@ -1,0 +1,70 @@
+package com.example.saberastudy.model
+
+data class FlashCard(
+    val id: String,
+    val question: String,
+    val answer: String,
+    val acceptableAnswers: List<String> = listOf(answer),
+)
+
+data class StudyDeck(
+    val id: String,
+    val title: String,
+    val description: String,
+    val languageTag: String = "ja-JP",
+    val cards: List<FlashCard>,
+)
+
+enum class StudyMode(val label: String) {
+    AUTO_TIMER("オートタイマー"),
+    VOICE_ANSWER("音声回答 (P1)"),
+}
+
+enum class StudyPhase {
+    IDLE,
+    QUESTION,
+    ANSWER_WAIT_JUDGE,
+    FINISHED,
+}
+
+enum class ImuSensitivity(
+    val label: String,
+    val nodPitchThresholdDeg: Float,
+    val shakeYawThresholdDeg: Float,
+) {
+    HIGH("強 (敏感)", nodPitchThresholdDeg = 12f, shakeYawThresholdDeg = 15f),
+    NORMAL("標準", nodPitchThresholdDeg = 18f, shakeYawThresholdDeg = 22f),
+    LOW("弱 (慎重)", nodPitchThresholdDeg = 25f, shakeYawThresholdDeg = 30f),
+}
+
+data class StudyUiState(
+    val isGlassConnected: Boolean = false,
+    val isConnecting: Boolean = false,
+    val connectedDeviceName: String? = null,
+    val connectionMessage: String? = null,
+    val decks: List<StudyDeck> = emptyList(),
+    val selectedDeckId: String = "",
+    val mode: StudyMode = StudyMode.AUTO_TIMER,
+    val timerSeconds: Int = 5,
+    val phase: StudyPhase = StudyPhase.IDLE,
+    val isPaused: Boolean = false,
+    val isReviewRound: Boolean = false,
+    val queue: List<FlashCard> = emptyList(),
+    val currentIndex: Int = 0,
+    val remainingSeconds: Int = 5,
+    val knownCount: Int = 0,
+    val weakCardIds: Set<String> = emptySet(),
+    val imuSensitivity: ImuSensitivity = ImuSensitivity.NORMAL,
+    val latestPitch: Float = 0f,
+    val latestYaw: Float = 0f,
+    val lastGestureLabel: String = "待機中",
+) {
+    val currentCard: FlashCard?
+        get() = queue.getOrNull(currentIndex)
+
+    val selectedDeck: StudyDeck?
+        get() = decks.firstOrNull { it.id == selectedDeckId } ?: decks.firstOrNull()
+
+    val weakCards: List<FlashCard>
+        get() = queue.filter { it.id in weakCardIds }
+}
