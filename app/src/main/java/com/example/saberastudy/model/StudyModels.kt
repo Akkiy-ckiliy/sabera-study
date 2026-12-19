@@ -17,13 +17,14 @@ data class StudyDeck(
 
 enum class StudyMode(val label: String) {
     AUTO_TIMER("オートタイマー"),
-    VOICE_ANSWER("音声回答 (P1)"),
+    VOICE_ANSWER("音声回答"),
 }
 
 enum class StudyPhase {
     IDLE,
     QUESTION,
     ANSWER_WAIT_JUDGE,
+    VOICE_RESULT,
     FINISHED,
 }
 
@@ -54,6 +55,11 @@ data class StudyUiState(
     val remainingSeconds: Int = 5,
     val knownCount: Int = 0,
     val weakCardIds: Set<String> = emptySet(),
+    val isVoiceListening: Boolean = false,
+    val partialVoiceText: String = "",
+    val lastVoiceText: String = "",
+    val lastVoiceCorrect: Boolean? = null,
+    val voiceStatusMessage: String? = null,
     val imuSensitivity: ImuSensitivity = ImuSensitivity.NORMAL,
     val latestPitch: Float = 0f,
     val latestYaw: Float = 0f,

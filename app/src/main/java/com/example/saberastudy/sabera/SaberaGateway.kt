@@ -210,6 +210,50 @@ class SaberaGateway(
         }
     }
 
+    fun showVoiceQuestion(
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        isListening: Boolean,
+        isPaused: Boolean,
+    ) {
+        withCommandManager("renderVoiceQuestion") { cm ->
+            GlassCanvasRenderer.renderVoiceQuestion(
+                commandManager = cm,
+                currentNumber = currentNumber,
+                totalCount = totalCount,
+                questionText = questionText,
+                isListening = isListening,
+                isPaused = isPaused,
+            )
+        }
+    }
+
+    fun showVoiceResult(
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        answerText: String,
+        isCorrect: Boolean,
+        recognizedText: String,
+        errorMessage: String?,
+        fullLayout: Boolean = false,
+    ) {
+        withCommandManager("renderVoiceResult") { cm ->
+            GlassCanvasRenderer.renderVoiceResult(
+                commandManager = cm,
+                currentNumber = currentNumber,
+                totalCount = totalCount,
+                questionText = questionText,
+                answerText = answerText,
+                isCorrect = isCorrect,
+                recognizedText = recognizedText,
+                errorMessage = errorMessage,
+                fullLayout = fullLayout,
+            )
+        }
+    }
+
     fun showFinished(knownCount: Int, totalCount: Int, weakCount: Int) {
         withCommandManager("renderFinished") { cm ->
             GlassCanvasRenderer.renderFinished(cm, knownCount, totalCount, weakCount)

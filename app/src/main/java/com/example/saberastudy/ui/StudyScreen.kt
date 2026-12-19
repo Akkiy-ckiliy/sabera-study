@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.saberastudy.model.ImuSensitivity
 import com.example.saberastudy.model.StudyDeck
+import com.example.saberastudy.model.StudyMode
 import com.example.saberastudy.model.StudyPhase
 import com.example.saberastudy.model.StudyUiState
 import java.util.Locale
@@ -58,6 +59,7 @@ import java.util.Locale
 fun StudyScreen(
     viewModel: StudyViewModel,
     onConnectClick: () -> Unit,
+    onRequestAudioPermission: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
     // [TEMP] 後で削除予定: 分割レイアウト検証画面の切替フラグ
@@ -160,15 +162,32 @@ fun StudyScreen(
             when (state.phase) {
                 StudyPhase.IDLE -> IdleSetupSection(
                     state = state,
+                    onSelectMode = { mode ->
+                        if (mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
+                        viewModel.selectMode(mode)
+                    },
                     onSelectDeck = viewModel::selectDeck,
                     onSelectSeconds = viewModel::selectTimerSeconds,
-                    onStartClick = viewModel::startSelectedDeck,
+                    onStartClick = {
+                        if (state.mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
+                        viewModel.startSelectedDeck()
+                    },
                     onOpenLauncherClick = { showGlassLauncher = true },
                 )
 
-                StudyPhase.QUESTION, StudyPhase.ANSWER_WAIT_JUDGE -> ActiveStudyControls(
+                StudyPhase.QUESTION, StudyPhase.ANSWER_WAIT_JUDGE, StudyPhase.VOICE_RESULT -> ActiveStudyControls(
                     state = state,
+                    onSwitchMode = { mode ->
+                        if (mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
+                        viewModel.selectMode(mode)
+                    },
                     onRevealAnswer = { viewModel.revealAnswer() },
+                    onRetryVoice = {
+                        onRequestAudioPermission()
+                        viewModel.retryVoiceListening()
+                    },
+                    onSkipVoice = { viewModel.skipVoiceToRevealAnswer() },
+                    onNextFromVoiceResult = { viewModel.advanceFromVoiceResultNow() },
                     onKnown = { viewModel.onJudgeKnown() },
                     onWeak = { viewModel.onJudgeWeak() },
                     onTogglePause = { viewModel.togglePause() },
@@ -258,12 +277,20 @@ private fun GlassPreviewCard(state: StudyUiState) {
     val topStatus = when (state.phase) {
         StudyPhase.IDLE -> "[READY]  ${state.selectedDeck?.cards?.size ?: 0}問"
         StudyPhase.QUESTION -> {
-            val t = if (state.isPaused) "[一時停止]" else "[${state.remainingSeconds.toString().padStart(2, '0')}s]"
+            val t = when {
+                state.isPaused -> "[一時停止]"
+                state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "[音声 聴取中]" else "[音声 準備中]"
+                else -> "[${state.remainingSeconds.toString().padStart(2, '0')}s]"
+            }
             "$t  ${state.currentIndex + 1}/${state.queue.size}"
         }
         StudyPhase.ANSWER_WAIT_JUDGE -> {
             val t = if (state.isPaused) "[一時停止]" else "[答え]"
             "$t  ${state.currentIndex + 1}/${state.queue.size}"
+        }
+        StudyPhase.VOICE_RESULT -> {
+            val badge = if (state.lastVoiceCorrect == true) "[○ 正解!]" else "[× 不正解]"
+            "$badge  ${state.currentIndex + 1}/${state.queue.size}"
         }
         StudyPhase.FINISHED -> "[完了]  ${state.queue.size}/${state.queue.size}"
     }
@@ -273,7 +300,7 @@ private fun GlassPreviewCard(state: StudyUiState) {
         else -> state.currentCard?.question.orEmpty()
     }
     val topAnswer = when (state.phase) {
-        StudyPhase.ANSWER_WAIT_JUDGE -> state.currentCard?.answer?.let { "→ $it" }.orEmpty()
+        StudyPhase.ANSWER_WAIT_JUDGE, StudyPhase.VOICE_RESULT -> state.currentCard?.answer?.let { "→ $it" }.orEmpty()
         StudyPhase.FINISHED -> if (state.weakCardIds.isNotEmpty()) {
             "苦手: ${state.weakCardIds.size}問 (スマホで復習)"
         } else {
@@ -283,13 +310,23 @@ private fun GlassPreviewCard(state: StudyUiState) {
     }
     val bottomHelpLine1 = when (state.phase) {
         StudyPhase.IDLE -> "スタートでグラスへ表示"
-        StudyPhase.QUESTION -> if (state.isPaused) "一時停止中" else "タップ: 答えを見る"
+        StudyPhase.QUESTION -> when {
+            state.isPaused -> "一時停止中"
+            state.mode == StudyMode.VOICE_ANSWER -> "声で答えてください"
+            else -> "タップ: 答えを見る"
+        }
         StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき:OK / 首振り:苦手"
+        StudyPhase.VOICE_RESULT -> when {
+            state.lastVoiceText.isNotBlank() -> "認識: 「${state.lastVoiceText}」"
+            !state.voiceStatusMessage.isNullOrBlank() -> state.voiceStatusMessage
+            else -> "聞き取れませんでした"
+        }
         StudyPhase.FINISHED -> "タップ / 長押し: 戻る"
     }
     val bottomHelpLine2 = when (state.phase) {
-        StudyPhase.IDLE -> "オートタイマー ${state.timerSeconds}秒"
+        StudyPhase.IDLE -> if (state.mode == StudyMode.VOICE_ANSWER) "音声回答モード" else "オートタイマー ${state.timerSeconds}秒"
         StudyPhase.QUESTION, StudyPhase.ANSWER_WAIT_JUDGE -> "長押し: 中断"
+        StudyPhase.VOICE_RESULT -> "タップ:次へ / 長押し:中断"
         StudyPhase.FINISHED -> ""
     }
 
@@ -377,6 +414,7 @@ private fun GlassPreviewCard(state: StudyUiState) {
 @Composable
 private fun IdleSetupSection(
     state: StudyUiState,
+    onSelectMode: (StudyMode) -> Unit,
     onSelectDeck: (String) -> Unit,
     onSelectSeconds: (Int) -> Unit,
     onStartClick: () -> Unit,
@@ -389,18 +427,37 @@ private fun IdleSetupSection(
                 .fillMaxWidth()
                 .height(48.dp),
         ) {
-            Text("視線ランチャーで選ぶ（3秒あてて決定）", fontWeight = FontWeight.Bold)
+            Text("FPS 照準ランチャーで選ぶ（3秒決定）", fontWeight = FontWeight.Bold)
         }
 
-        Text("自動めくり秒数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text("学習モード", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(3, 5, 8).forEach { sec ->
+            StudyMode.entries.forEach { mode ->
                 FilterChip(
-                    selected = state.timerSeconds == sec,
-                    onClick = { onSelectSeconds(sec) },
-                    label = { Text("${sec}秒") },
+                    selected = state.mode == mode,
+                    onClick = { onSelectMode(mode) },
+                    label = { Text(mode.label) },
                 )
             }
+        }
+
+        if (state.mode == StudyMode.AUTO_TIMER) {
+            Text("自動めくり秒数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(3, 5, 8).forEach { sec ->
+                    FilterChip(
+                        selected = state.timerSeconds == sec,
+                        onClick = { onSelectSeconds(sec) },
+                        label = { Text("${sec}秒") },
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "声で答えると自動で ○/× 判定します（騒音下ではいつでもオートタイマーへ切替可）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Text("暗記デッキを選択", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -472,53 +529,139 @@ private fun DeckOptionCard(
 @Composable
 private fun ActiveStudyControls(
     state: StudyUiState,
+    onSwitchMode: (StudyMode) -> Unit,
     onRevealAnswer: () -> Unit,
+    onRetryVoice: () -> Unit,
+    onSkipVoice: () -> Unit,
+    onNextFromVoiceResult: () -> Unit,
     onKnown: () -> Unit,
     onWeak: () -> Unit,
     onTogglePause: () -> Unit,
     onStop: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "手動操作（デモ保険・スマホ操作）",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
+        // 会場雑音対策: 学習中でもワンタップでオートタイマー ⇔ 音声回答を切替可能
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("モード:", style = MaterialTheme.typography.labelLarge)
+            StudyMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = state.mode == mode,
+                    onClick = { onSwitchMode(mode) },
+                    label = { Text(mode.label) },
+                )
+            }
+        }
 
-        if (state.phase == StudyPhase.QUESTION) {
-            Button(
-                onClick = onRevealAnswer,
-                enabled = !state.isPaused,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
+        if (state.mode == StudyMode.VOICE_ANSWER) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
             ) {
-                Text("今すぐ答えを表示", fontWeight = FontWeight.Bold)
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val statusTitle = when {
+                        state.phase == StudyPhase.VOICE_RESULT && state.lastVoiceCorrect == true -> "○ 正解！"
+                        state.phase == StudyPhase.VOICE_RESULT -> "× 不正解 / 要復習"
+                        state.isPaused -> "一時停止中"
+                        state.isVoiceListening -> "マイク聴取中… 声で答えてください"
+                        else -> state.voiceStatusMessage ?: "音声認識を準備中..."
+                    }
+                    Text(statusTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    if (state.partialVoiceText.isNotBlank()) {
+                        Text(
+                            text = "聞き取り中: 「${state.partialVoiceText}」",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    } else if (state.phase == StudyPhase.VOICE_RESULT) {
+                        Text(
+                            text = if (state.lastVoiceText.isNotBlank()) {
+                                "認識結果: 「${state.lastVoiceText}」"
+                            } else {
+                                state.voiceStatusMessage ?: "聞き取れませんでした"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            if (state.phase == StudyPhase.QUESTION) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = onRetryVoice,
+                        enabled = !state.isPaused,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("聞き直す")
+                    }
+                    OutlinedButton(
+                        onClick = onSkipVoice,
+                        enabled = !state.isPaused,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("答えを見る")
+                    }
+                }
+            } else if (state.phase == StudyPhase.VOICE_RESULT) {
+                Button(
+                    onClick = onNextFromVoiceResult,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("すぐ次の問題へ", fontWeight = FontWeight.Bold)
+                }
             }
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Text(
+                text = "手動操作（デモ保険・スマホ操作）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+
+            if (state.phase == StudyPhase.QUESTION) {
                 Button(
-                    onClick = onKnown,
+                    onClick = onRevealAnswer,
                     enabled = !state.isPaused,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                        .fillMaxWidth()
+                        .height(50.dp),
                 ) {
-                    Text("覚えた (うなずき)", fontWeight = FontWeight.Bold)
+                    Text("今すぐ答えを表示", fontWeight = FontWeight.Bold)
                 }
-                Button(
-                    onClick = onWeak,
-                    enabled = !state.isPaused,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("苦手 (首振り)", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onKnown,
+                        enabled = !state.isPaused,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                    ) {
+                        Text("覚えた (うなずき)", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onWeak,
+                        enabled = !state.isPaused,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                    ) {
+                        Text("苦手 (首振り)", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -529,6 +672,7 @@ private fun ActiveStudyControls(
         ) {
             OutlinedButton(
                 onClick = onTogglePause,
+                enabled = state.phase != StudyPhase.VOICE_RESULT,
                 modifier = Modifier.weight(1f),
             ) {
                 Text(if (state.isPaused) "再開する" else "一時停止")

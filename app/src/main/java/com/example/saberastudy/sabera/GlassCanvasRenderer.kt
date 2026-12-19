@@ -101,6 +101,68 @@ object GlassCanvasRenderer {
         )
     }
 
+    fun renderVoiceQuestion(
+        commandManager: CommandManager,
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        isListening: Boolean,
+        isPaused: Boolean,
+    ) {
+        val status = when {
+            isPaused -> "[一時停止]"
+            isListening -> "[音声 聴取中]"
+            else -> "[音声 準備中]"
+        }
+        val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
+        val bottomRaw = if (isPaused) {
+            "一時停止中\n長押し: 中断"
+        } else {
+            "声で答えてください\nタップ:答え / 長押し:中断"
+        }
+        val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
+
+        commandManager.sendLayout(
+            mode = CommandManager.LayoutMode.TOP_BOTTOM,
+            texts = mapOf(
+                REGION_TOP to top,
+                REGION_BOTTOM to bottom,
+            ),
+        )
+    }
+
+    fun renderVoiceResult(
+        commandManager: CommandManager,
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        answerText: String,
+        isCorrect: Boolean,
+        recognizedText: String,
+        errorMessage: String?,
+        fullLayout: Boolean = false,
+    ) {
+        val badge = if (isCorrect) "[○ 正解!]" else "[× 不正解]"
+        val topRaw = "$badge  $currentNumber/$totalCount\n$questionText\n→ $answerText"
+        val recogLine = when {
+            recognizedText.isNotBlank() -> "認識: 「$recognizedText」"
+            !errorMessage.isNullOrBlank() -> errorMessage
+            else -> "聞き取れませんでした"
+        }
+        val bottomRaw = "$recogLine\nタップ:次へ / 長押し:中断"
+        val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
+
+        val texts = mapOf(
+            REGION_TOP to top,
+            REGION_BOTTOM to bottom,
+        )
+        if (fullLayout) {
+            commandManager.sendLayout(mode = CommandManager.LayoutMode.TOP_BOTTOM, texts = texts)
+        } else {
+            commandManager.sendLayoutTexts(texts)
+        }
+    }
+
     fun renderFinished(
         commandManager: CommandManager,
         knownCount: Int,

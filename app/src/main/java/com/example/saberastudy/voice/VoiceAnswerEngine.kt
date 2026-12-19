@@ -1,0 +1,211 @@
+package com.example.saberastudy.voice
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import com.example.saberastudy.model.FlashCard
+import java.text.Normalizer
+import java.util.Locale
+
+data class VoiceMatchResult(
+    val recognizedText: String,
+    val isCorrect: Boolean,
+    val errorMessage: String? = null,
+)
+
+/**
+ * Android 標準 SpeechRecognizer を使った音声回答エンジン（APIキー不要・低遅延）。
+ * 複数認識候補＋表記ゆれ正規化により、日本語/英語の回答を高精度に判定する。
+ */
+class VoiceAnswerEngine(
+    context: Context,
+) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    private var isListeningInternal = false
+
+    fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
+
+    fun startListening(
+        languageTag: String = "ja-JP",
+        onReady: () -> Unit,
+        onPartial: (String) -> Unit,
+        onFinished: (candidates: List<String>, errorMessage: String?) -> Unit,
+    ) {
+        runOnMain {
+            if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+                onFinished(emptyList(), "この端末で音声認識が利用できません")
+                return@runOnMain
+            }
+
+            destroyInternal()
+
+            val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
+            recognizer = sr
+            var callbackDelivered = false
+
+            fun deliverOnce(candidates: List<String>, errorMessage: String?) {
+                if (callbackDelivered) return
+                callbackDelivered = true
+                isListeningInternal = false
+                onFinished(candidates, errorMessage)
+            }
+
+            sr.setRecognitionListener(
+                object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isListeningInternal = true
+                        onReady()
+                    }
+
+                    override fun onBeginningOfSpeech() = Unit
+                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onBufferReceived(buffer: ByteArray?) = Unit
+                    override fun onEndOfSpeech() {
+                        isListeningInternal = false
+                    }
+
+                    override fun onError(error: Int) {
+                        Log.d(TAG, "SpeechRecognizer onError: $error")
+                        val message = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "聞き取れませんでした"
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "発話が検出されませんでした"
+                            SpeechRecognizer.ERROR_AUDIO -> "マイク入力エラー"
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "マイク権限が必要です"
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "音声認識ネットワークエラー"
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "音声認識がビジー状態です"
+                            else -> "音声認識エラー ($error)"
+                        }
+                        deliverOnce(emptyList(), message)
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val matches = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.filter { it.isNotBlank() }
+                            .orEmpty()
+                        Log.d(TAG, "SpeechRecognizer onResults: $matches")
+                        deliverOnce(matches, if (matches.isEmpty()) "聞き取れませんでした" else null)
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            .orEmpty()
+                        if (partial.isNotBlank()) {
+                            onPartial(partial)
+                        }
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                },
+            )
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            }
+
+            runCatching {
+                sr.startListening(intent)
+            }.onFailure { e ->
+                Log.w(TAG, "startListening failed", e)
+                deliverOnce(emptyList(), "音声認識の開始に失敗: ${e.message}")
+            }
+        }
+    }
+
+    fun stopListening() {
+        runOnMain {
+            isListeningInternal = false
+            runCatching { recognizer?.cancel() }
+        }
+    }
+
+    fun destroy() {
+        runOnMain {
+            destroyInternal()
+        }
+    }
+
+    private fun destroyInternal() {
+        isListeningInternal = false
+        runCatching {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        }
+        recognizer = null
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    companion object {
+        private const val TAG = "VoiceAnswerEngine"
+
+        /**
+         * 認識候補リストとカードの許容回答を正規化して照合する。
+         */
+        fun evaluate(card: FlashCard, candidates: List<String>, errorMessage: String?): VoiceMatchResult {
+            val primaryText = candidates.firstOrNull().orEmpty()
+            if (candidates.isEmpty()) {
+                return VoiceMatchResult(
+                    recognizedText = "",
+                    isCorrect = false,
+                    errorMessage = errorMessage ?: "聞き取れませんでした",
+                )
+            }
+
+            val normalizedTargets = (card.acceptableAnswers + card.answer)
+                .map { normalize(it) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+            for (candidate in candidates) {
+                val normCand = normalize(candidate)
+                if (normCand.isEmpty()) continue
+                val matched = normalizedTargets.any { target ->
+                    normCand == target ||
+                        (target.length >= 2 && normCand.contains(target)) ||
+                        (normCand.length >= 2 && target.contains(normCand))
+                }
+                if (matched) {
+                    return VoiceMatchResult(
+                        recognizedText = candidate,
+                        isCorrect = true,
+                    )
+                }
+            }
+
+            return VoiceMatchResult(
+                recognizedText = primaryText,
+                isCorrect = false,
+            )
+        }
+
+        fun normalize(raw: String): String {
+            val nfkc = Normalizer.normalize(raw, Normalizer.Form.NFKC)
+            return nfkc
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[\\s　、。,.!！?？・/／()（）\\[\\]「」『』\\-ー_→:]"), "")
+                .trim()
+        }
+    }
+}

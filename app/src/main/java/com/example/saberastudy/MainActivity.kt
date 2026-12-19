@@ -18,6 +18,7 @@ import app.jigglass.glass.getGlassManager
 import com.example.saberastudy.sabera.SaberaGateway
 import com.example.saberastudy.ui.StudyScreen
 import com.example.saberastudy.ui.StudyViewModel
+import com.example.saberastudy.voice.VoiceAnswerEngine
 import kotlinx.coroutines.MainScope
 
 class MainActivity : ComponentActivity() {
@@ -38,13 +39,19 @@ class MainActivity : ComponentActivity() {
 
         val manager = getGlassManager(applicationContext)
         val gateway = SaberaGateway(manager = manager, scope = lifecycleScope)
-        viewModel = StudyViewModel(gateway = gateway, scope = lifecycleScope)
+        val voiceEngine = VoiceAnswerEngine(applicationContext)
+        viewModel = StudyViewModel(
+            gateway = gateway,
+            voiceEngine = voiceEngine,
+            scope = lifecycleScope,
+        )
 
         setContent {
             MaterialTheme {
                 StudyScreen(
                     viewModel = viewModel,
                     onConnectClick = { viewModel.connectGlass(this) },
+                    onRequestAudioPermission = { requestAudioPermissionIfNeeded() },
                 )
             }
         }
@@ -66,18 +73,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestBlePermissionsIfNeeded() {
-        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
+        val perms = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            add(Manifest.permission.RECORD_AUDIO)
+        }.toTypedArray()
         if (perms.any { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }) {
             @Suppress("DEPRECATION")
-            requestPermissions(perms, REQUEST_BLE_PERMISSIONS)
+            requestPermissions(perms, REQUEST_PERMISSIONS)
+        }
+    }
+
+    private fun requestAudioPermissionIfNeeded() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            @Suppress("DEPRECATION")
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_PERMISSION)
         }
     }
 
     private companion object {
-        const val REQUEST_BLE_PERMISSIONS = 1001
+        const val REQUEST_PERMISSIONS = 1001
+        const val REQUEST_AUDIO_PERMISSION = 1002
     }
 }
