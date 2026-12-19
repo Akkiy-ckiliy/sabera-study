@@ -272,21 +272,25 @@ private fun GlassPreviewCard(state: StudyUiState) {
         StudyPhase.FINISHED -> "覚えた: ${state.knownCount} / ${state.queue.size}"
         else -> state.currentCard?.question.orEmpty()
     }
-    val bottomMain = when (state.phase) {
-        StudyPhase.IDLE -> "スタートを押すとグラスへ表示されます"
-        StudyPhase.QUESTION -> if (state.isPaused) "一時停止中 / 長押し:中断" else "タップ:答え / 長押し:中断"
-        StudyPhase.ANSWER_WAIT_JUDGE -> state.currentCard?.answer.orEmpty()
+    val topAnswer = when (state.phase) {
+        StudyPhase.ANSWER_WAIT_JUDGE -> state.currentCard?.answer?.let { "→ $it" }.orEmpty()
         StudyPhase.FINISHED -> if (state.weakCardIds.isNotEmpty()) {
             "苦手: ${state.weakCardIds.size}問 (スマホで復習)"
         } else {
             "全問クリア！"
         }
+        else -> ""
     }
-    val bottomSub = when (state.phase) {
-        StudyPhase.IDLE -> "オートタイマー ${state.timerSeconds}秒 / うなずき・首振り対応"
-        StudyPhase.QUESTION -> ""
-        StudyPhase.ANSWER_WAIT_JUDGE -> "頷:OK / 振:苦手 / 長押:中断"
-        StudyPhase.FINISHED -> "タップ/長押し: 戻る"
+    val bottomHelpLine1 = when (state.phase) {
+        StudyPhase.IDLE -> "スタートでグラスへ表示"
+        StudyPhase.QUESTION -> if (state.isPaused) "一時停止中" else "タップ: 答えを見る"
+        StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき:OK / 首振り:苦手"
+        StudyPhase.FINISHED -> "タップ / 長押し: 戻る"
+    }
+    val bottomHelpLine2 = when (state.phase) {
+        StudyPhase.IDLE -> "オートタイマー ${state.timerSeconds}秒"
+        StudyPhase.QUESTION, StudyPhase.ANSWER_WAIT_JUDGE -> "長押し: 中断"
+        StudyPhase.FINISHED -> ""
     }
 
     val neonGreen = Color(0xFF69F0AE)
@@ -299,17 +303,17 @@ private fun GlassPreviewCard(state: StudyUiState) {
             .padding(14.dp),
     ) {
         Text(
-            text = "SABERA グラス表示プレビュー (上下分割 TOP_BOTTOM)",
+            text = "SABERA グラス表示プレビュー (上: 問題・答え / 下: 操作ヘルプ)",
             color = neonGreen.copy(alpha = 0.65f),
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
         )
         Spacer(Modifier.height(8.dp))
-        // 上領域（中央揃え）
+        // 上領域（問題＋直下に答え）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp),
+                .height(104.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -318,10 +322,10 @@ private fun GlassPreviewCard(state: StudyUiState) {
                 color = neonGreen,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = topBody,
                 color = Color.White,
@@ -329,30 +333,39 @@ private fun GlassPreviewCard(state: StudyUiState) {
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
+            if (topAnswer.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = topAnswer,
+                    color = neonGreen,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
 
         HorizontalDivider(color = neonGreen.copy(alpha = 0.3f))
 
-        // 下領域（中央揃え）
+        // 下領域（操作ヘルプのみ）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp),
+                .height(62.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = bottomMain,
-                color = neonGreen,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
+                text = bottomHelpLine1,
+                color = neonGreen.copy(alpha = 0.9f),
+                fontSize = 13.sp,
                 textAlign = TextAlign.Center,
             )
-            if (bottomSub.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
+            if (bottomHelpLine2.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = bottomSub,
-                    color = neonGreen.copy(alpha = 0.85f),
+                    text = bottomHelpLine2,
+                    color = neonGreen.copy(alpha = 0.75f),
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center,
                 )

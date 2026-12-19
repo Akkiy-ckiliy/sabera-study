@@ -5,8 +5,8 @@ import app.jigglass.glass.CommandManager
 /**
  * SABERA の上下分割レイアウト（LayoutMode.TOP_BOTTOM）を使って学習画面を描画する。
  *
- * - region 0（上・中央）: タイマー / 状態 + 進捗 + 問題文
- * - region 1（下・中央）: 答え + 操作ガイド
+ * - region 0（上・メイン）: タイマー/状態 + 進捗 + 問題文 + (答え表示時は直下に答え)
+ * - region 1（下・ヘルプ）: 操作ガイドのみ
  *
  * 1 パケット上限（190 バイト）を絶対に超えないよう UTF-8 バイト数を自動制御する。
  */
@@ -14,6 +14,7 @@ object GlassCanvasRenderer {
 
     // モード TLV (5B) + 各領域ヘッダ (4B × 2) + 安全マージンを除いたテキスト予算
     private const val MAX_TOTAL_TEXT_BYTES = 168
+    private const val MIN_HELP_BYTES = 36
 
     private const val REGION_TOP = 0
     private const val REGION_BOTTOM = 1
@@ -28,7 +29,11 @@ object GlassCanvasRenderer {
     ) {
         val status = if (isPaused) "[一時停止]" else formatTimer(remainingSeconds)
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = if (isPaused) "一時停止中 / 長押し:中断" else "タップ:答え / 長押し:中断"
+        val bottomRaw = if (isPaused) {
+            "一時停止中\n長押し: 中断"
+        } else {
+            "タップ: 答えを見る\n長押し: 中断"
+        }
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayout(
@@ -62,8 +67,8 @@ object GlassCanvasRenderer {
         isPaused: Boolean,
     ) {
         val status = if (isPaused) "[一時停止]" else "[答え]"
-        val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = "$answerText\n頷:OK / 振:苦手 / 長押:中断"
+        val topRaw = "$status  $currentNumber/$totalCount\n$questionText\n→ $answerText"
+        val bottomRaw = "うなずき:OK / 首振り:苦手\n長押し: 中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayoutTexts(
@@ -83,8 +88,8 @@ object GlassCanvasRenderer {
         isPaused: Boolean,
     ) {
         val status = if (isPaused) "[一時停止]" else "[答え]"
-        val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = "$answerText\n頷:OK / 振:苦手 / 長押:中断"
+        val topRaw = "$status  $currentNumber/$totalCount\n$questionText\n→ $answerText"
+        val bottomRaw = "うなずき:OK / 首振り:苦手\n長押し: 中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayout(
@@ -102,12 +107,9 @@ object GlassCanvasRenderer {
         totalCount: Int,
         weakCount: Int,
     ) {
-        val topRaw = "[完了]  $totalCount/$totalCount\n覚えた: $knownCount / $totalCount"
-        val bottomRaw = if (weakCount > 0) {
-            "苦手: ${weakCount}問 (スマホで復習)\nタップ/長押し: 戻る"
-        } else {
-            "全問クリア！\nタップ/長押し: 戻る"
-        }
+        val weakLine = if (weakCount > 0) "苦手: ${weakCount}問 (スマホで復習)" else "全問クリア！"
+        val topRaw = "[完了]  $totalCount/$totalCount\n覚えた: $knownCount / $totalCount\n$weakLine"
+        val bottomRaw = "タップ / 長押し: 戻る"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayout(
@@ -127,14 +129,16 @@ object GlassCanvasRenderer {
     private fun formatTimer(seconds: Int): String =
         "[${seconds.coerceAtLeast(0).toString().padStart(2, '0')}s]"
 
+    /**
+     * 問題＋答えが入る上領域を優先して予算配分し、操作ヘルプ（下領域）と合わせて上限内に収める。
+     */
     private fun fitTwoRegions(topRaw: String, bottomRaw: String): Pair<String, String> {
         val topBytes = topRaw.toByteArray(Charsets.UTF_8).size
         val bottomBytes = bottomRaw.toByteArray(Charsets.UTF_8).size
         if (topBytes + bottomBytes <= MAX_TOTAL_TEXT_BYTES) {
             return topRaw to bottomRaw
         }
-        val half = MAX_TOTAL_TEXT_BYTES / 2
-        val topBudget = if (bottomBytes < half) MAX_TOTAL_TEXT_BYTES - bottomBytes else half
+        val topBudget = (MAX_TOTAL_TEXT_BYTES - bottomBytes.coerceAtMost(MIN_HELP_BYTES)).coerceAtLeast(80)
         val top = truncateUtf8(topRaw, topBudget)
         val remainingBudget = (MAX_TOTAL_TEXT_BYTES - top.toByteArray(Charsets.UTF_8).size).coerceAtLeast(16)
         val bottom = truncateUtf8(bottomRaw, remainingBudget)
