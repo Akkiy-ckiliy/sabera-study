@@ -29,10 +29,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,6 +58,19 @@ fun StudyScreen(
     onConnectClick: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
+    // [TEMP] 後で削除予定: 分割レイアウト検証画面の切替フラグ
+    var showLayoutDebug by remember { mutableStateOf(false) }
+
+    if (showLayoutDebug) {
+        LayoutDebugScreen(
+            isGlassConnected = state.isGlassConnected,
+            onSendLayout = viewModel::sendDebugLayout,
+            onSendLayoutTexts = viewModel::sendDebugLayoutTexts,
+            onCloseLayout = viewModel::closeDebugLayout,
+            onBack = { showLayoutDebug = false },
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -66,6 +83,12 @@ fun StudyScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                },
+                actions = {
+                    // [TEMP] 後で削除予定
+                    TextButton(onClick = { showLayoutDebug = true }) {
+                        Text("分割テスト")
                     }
                 },
             )

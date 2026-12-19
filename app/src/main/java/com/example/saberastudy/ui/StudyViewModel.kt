@@ -1,6 +1,7 @@
 package com.example.saberastudy.ui
 
 import android.content.Context
+import app.jigglass.glass.CommandManager
 import app.jigglass.glass.GestureType
 import com.example.saberastudy.model.DeckRepository
 import com.example.saberastudy.model.FlashCard
@@ -373,6 +374,16 @@ class StudyViewModel(
             }
         }
     }
+
+    // [TEMP] 後で削除予定: 分割レイアウト検証用
+    fun sendDebugLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =
+        gateway.sendLayout(mode, texts)
+
+    fun sendDebugLayoutTexts(texts: Map<Int, String>): Result<Unit> =
+        gateway.sendLayoutTexts(texts)
+
+    fun closeDebugLayout(): Result<Unit> =
+        gateway.closeLayout()
 
     fun onDestroy() {
         timerJob?.cancel()
