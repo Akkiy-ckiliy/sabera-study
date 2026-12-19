@@ -222,6 +222,44 @@ class SaberaGateway(
         }
     }
 
+    fun sendCanvas(elements: List<CommandManager.CanvasElement>) {
+        withCommandManager("sendCanvas") { cm ->
+            cm.sendCanvas(elements)
+        }
+    }
+
+    fun sendCanvasElements(elements: List<CommandManager.CanvasElement>) {
+        withCommandManager("sendCanvasElements") { cm ->
+            cm.sendCanvasElements(elements)
+        }
+    }
+
+    fun sendCanvasImage(
+        id: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        grayscale: ByteArray,
+    ) {
+        withCommandManager("sendCanvasImage") { cm ->
+            cm.sendCanvasImage(
+                id = id,
+                x = x,
+                y = y,
+                width = width,
+                height = height,
+                grayscale = grayscale,
+            )
+        }
+    }
+
+    fun closeCanvas() {
+        withCommandManager("closeCanvas") { cm ->
+            cm.closeCanvas()
+        }
+    }
+
     // [TEMP] 後で削除予定: 公式サンプル準拠の分割レイアウト検証用 API
     fun sendLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =
         runLayoutCommand("sendLayout") { cm -> cm.sendLayout(mode = mode, texts = texts) }

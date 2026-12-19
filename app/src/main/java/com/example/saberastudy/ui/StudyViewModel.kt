@@ -37,6 +37,8 @@ class StudyViewModel(
         ),
     )
     val uiState: StateFlow<StudyUiState> = _uiState.asStateFlow()
+    val imuEvents = gateway.imuEvents
+    val gestureEvents = gateway.gestureEvents
 
     private var timerJob: Job? = null
     private var lastImuUiUpdateMs: Long = 0L
@@ -161,6 +163,13 @@ class StudyViewModel(
     fun startSelectedDeck() {
         val deck = _uiState.value.selectedDeck ?: return
         if (deck.cards.isEmpty()) return
+        startSession(cards = deck.cards, isReview = false)
+    }
+
+    fun startDeckById(deckId: String) {
+        val deck = _uiState.value.decks.firstOrNull { it.id == deckId } ?: return
+        if (deck.cards.isEmpty()) return
+        _uiState.update { it.copy(selectedDeckId = deckId) }
         startSession(cards = deck.cards, isReview = false)
     }
 
@@ -408,6 +417,21 @@ class StudyViewModel(
             }
         }
     }
+
+    fun sendCanvas(elements: List<CommandManager.CanvasElement>) = gateway.sendCanvas(elements)
+
+    fun sendCanvasElements(elements: List<CommandManager.CanvasElement>) = gateway.sendCanvasElements(elements)
+
+    fun sendCanvasImage(
+        id: Int,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        grayscale: ByteArray,
+    ) = gateway.sendCanvasImage(id, x, y, width, height, grayscale)
+
+    fun closeCanvas() = gateway.closeCanvas()
 
     // [TEMP] 後で削除予定: 分割レイアウト検証用
     fun sendDebugLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =

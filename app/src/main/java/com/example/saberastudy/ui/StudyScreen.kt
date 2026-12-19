@@ -60,6 +60,23 @@ fun StudyScreen(
     val state by viewModel.uiState.collectAsState()
     // [TEMP] 後で削除予定: 分割レイアウト検証画面の切替フラグ
     var showLayoutDebug by remember { mutableStateOf(false) }
+    var showGlassLauncher by remember { mutableStateOf(false) }
+
+    if (showGlassLauncher) {
+        GlassLauncherScreen(
+            viewModel = viewModel,
+            isGlassConnected = state.isGlassConnected,
+            onAction = { action ->
+                showGlassLauncher = false
+                when (action) {
+                    is LauncherAction.StartDeck -> viewModel.startDeckById(action.deckId)
+                    LauncherAction.CloseLauncher -> Unit
+                }
+            },
+            onBack = { showGlassLauncher = false },
+        )
+        return
+    }
 
     if (showLayoutDebug) {
         LayoutDebugScreen(
@@ -116,6 +133,7 @@ fun StudyScreen(
                     onSelectDeck = viewModel::selectDeck,
                     onSelectSeconds = viewModel::selectTimerSeconds,
                     onStartClick = viewModel::startSelectedDeck,
+                    onOpenLauncherClick = { showGlassLauncher = true },
                 )
 
                 StudyPhase.QUESTION, StudyPhase.ANSWER_WAIT_JUDGE -> ActiveStudyControls(
@@ -319,8 +337,18 @@ private fun IdleSetupSection(
     onSelectDeck: (String) -> Unit,
     onSelectSeconds: (Int) -> Unit,
     onStartClick: () -> Unit,
+    onOpenLauncherClick: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(
+            onClick = onOpenLauncherClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) {
+            Text("視線ランチャーで選ぶ（3秒あてて決定）", fontWeight = FontWeight.Bold)
+        }
+
         Text("自動めくり秒数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(3, 5, 8).forEach { sec ->

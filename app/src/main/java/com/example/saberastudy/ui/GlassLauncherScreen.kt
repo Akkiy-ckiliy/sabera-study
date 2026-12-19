@@ -1,0 +1,485 @@
+package com.example.saberastudy.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.jigglass.glass.CommandManager
+import app.jigglass.glass.GestureType
+import com.example.saberastudy.sabera.ImuGestureDetector
+import com.example.saberastudy.sabera.LauncherIconRenderer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+// 下端が見切れないよう y <= 288 に収めるサイズ・配置
+private const val ICON_SIZE = 88
+private const val ICON_GAP = 48
+private const val ICON_ROW_GAP = 14
+private const val ICON_TOP_Y = 12
+
+private const val GRID_COLUMNS = 3
+private const val GRID_ROWS = 2
+private const val CANVAS_WIDTH = 576
+private const val GRID_LEFT = (CANVAS_WIDTH - (GRID_COLUMNS * ICON_SIZE + (GRID_COLUMNS - 1) * ICON_GAP)) / 2
+
+private const val TEXT_X = 48
+private const val TEXT_Y = ICON_TOP_Y + GRID_ROWS * (ICON_SIZE + ICON_ROW_GAP) // 216
+private const val TEXT_WIDTH = 480
+private const val TEXT_HEIGHT = 72 // 下端 = 288
+
+private const val STEP_DEGREES = 18f
+private const val ROW_STEP_DEGREES = 14f
+private const val COLUMN_HYSTERESIS = 0.25f
+private const val ROW_HYSTERESIS_DEGREES = 6f
+
+private const val POINTER_TEXT = "・"
+private const val POINTER_ELEMENT_ID = 1
+private const val POINTER_SIZE = 32
+private const val POINTER_MOVE_PX = 8
+
+// 下段中央（index = 4）を安全な「待機（中立）」ゾーンにして誤決定を防ぐ
+private const val DEFAULT_INDEX = (GRID_ROWS - 1) * GRID_COLUMNS + GRID_COLUMNS / 2
+private const val CURSOR_POLL_MS = 100L
+private const val PROGRESS_STEPS = 6
+
+sealed interface LauncherAction {
+    data class StartDeck(val deckId: String) : LauncherAction
+    data object CloseLauncher : LauncherAction
+}
+
+private data class StudyLauncherItem(
+    val glyph: String,
+    val label: String,
+    val subtitle: String,
+    val action: LauncherAction?, // null = 中立（自動決定しない安全ゾーン）
+)
+
+private val launcherItems = listOf(
+    StudyLauncherItem("鯖", "SABERA・XR 豆知識", "体験会デモ向け（8問）", LauncherAction.StartDeck("sabera_demo")),
+    StudyLauncherItem("英", "英単語", "大学・TOEIC 基礎（10問）", LauncherAction.StartDeck("english_basic")),
+    StudyLauncherItem("史", "日本史", "一問一答（10問）", LauncherAction.StartDeck("jp_history")),
+    StudyLauncherItem("IT", "IT・CS 用語", "基本情報・開発用語（10問）", LauncherAction.StartDeck("it_terms")),
+    StudyLauncherItem("中", "待機（正面）", "首を動かしてデッキを選択", null),
+    StudyLauncherItem("閉", "閉じる", "メイン画面へ戻る", LauncherAction.CloseLauncher),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GlassLauncherScreen(
+    viewModel: StudyViewModel,
+    isGlassConnected: Boolean,
+    onAction: (LauncherAction) -> Unit,
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val imuFlow = remember { MutableStateFlow<CommandManager.ImuData?>(null) }
+
+    val icons = remember {
+        launcherItems.map { item ->
+            LauncherIconRenderer.render(item.glyph, focused = false, size = ICON_SIZE) to
+                LauncherIconRenderer.render(item.glyph, focused = true, size = ICON_SIZE)
+        }
+    }
+
+    var focused by remember { mutableIntStateOf(DEFAULT_INDEX) }
+    var dwellTargetSeconds by remember { mutableIntStateOf(3) }
+    var dwellElapsedMs by remember { mutableLongStateOf(0L) }
+    var recenterSignal by remember { mutableIntStateOf(0) }
+    var triggered by remember { mutableStateOf(false) }
+
+    fun triggerSelection(index: Int) {
+        if (triggered) return
+        val action = launcherItems.getOrNull(index)?.action ?: return
+        triggered = true
+        viewModel.closeCanvas()
+        onAction(action)
+    }
+
+    DisposableEffect(viewModel) {
+        val imuJob = scope.launch {
+            viewModel.imuEvents.collect { imuFlow.value = it }
+        }
+        val gestureJob = scope.launch {
+            viewModel.gestureEvents.collect { gesture ->
+                when (gesture) {
+                    GestureType.SINGLE_TAP -> triggerSelection(focused)
+                    GestureType.HOLD -> recenterSignal++
+                    GestureType.DOUBLE_TAP -> Unit
+                }
+            }
+        }
+        onDispose {
+            imuJob.cancel()
+            gestureJob.cancel()
+            if (!triggered) {
+                viewModel.closeCanvas()
+            }
+        }
+    }
+
+    LaunchedEffect(isGlassConnected, recenterSignal) {
+        if (!isGlassConnected) return@LaunchedEffect
+
+        // 最初の IMU サンプルを少し待って正面基準を取得（届かなくても表示自体は出す）
+        var center = imuFlow.value
+        var waitCount = 0
+        while (center == null && waitCount < 20 && isActive) {
+            delay(50L)
+            center = imuFlow.value
+            waitCount++
+        }
+
+        focused = DEFAULT_INDEX
+        dwellElapsedMs = 0L
+        var columnCell = GRID_COLUMNS / 2
+        var pointerX = pointerX(columnCell.toFloat())
+        var lastSentStep = -1
+
+        viewModel.sendCanvas(
+            listOf(
+                descriptionElement(launcherItems[focused], dwellElapsedMs, dwellTargetSeconds * 1000L),
+                pointerElement(pointerX, focused / GRID_COLUMNS),
+            ),
+        )
+        launcherItems.indices.forEach { index ->
+            val bmp = icons[index].let { if (index == focused) it.second else it.first }
+            viewModel.sendCanvasImage(
+                id = index,
+                x = iconX(index),
+                y = iconY(index),
+                width = ICON_SIZE,
+                height = ICON_SIZE,
+                grayscale = bmp.pixels,
+            )
+        }
+
+        while (isActive && !triggered) {
+            delay(CURSOR_POLL_MS)
+            val data = imuFlow.value
+            if (center == null && data != null) {
+                center = data
+            }
+
+            if (data != null && center != null) {
+                columnCell = columnCellFor(data, center, columnCell)
+                val row = rowFor(data, center, focused / GRID_COLUMNS)
+                val next = row * GRID_COLUMNS + columnCell.mod(GRID_COLUMNS)
+                val nextPointerX = pointerX(columnPosition(data, center))
+
+                if (next != focused) {
+                    val previous = focused
+                    focused = next
+                    pointerX = nextPointerX
+                    dwellElapsedMs = 0L
+                    lastSentStep = 0
+
+                    viewModel.sendCanvasImage(
+                        id = previous,
+                        x = iconX(previous),
+                        y = iconY(previous),
+                        width = ICON_SIZE,
+                        height = ICON_SIZE,
+                        grayscale = icons[previous].first.pixels,
+                    )
+                    viewModel.sendCanvasImage(
+                        id = next,
+                        x = iconX(next),
+                        y = iconY(next),
+                        width = ICON_SIZE,
+                        height = ICON_SIZE,
+                        grayscale = icons[next].second.pixels,
+                    )
+                    viewModel.sendCanvasElements(
+                        listOf(
+                            descriptionElement(launcherItems[next], 0L, dwellTargetSeconds * 1000L),
+                            pointerElement(pointerX, row),
+                        ),
+                    )
+                    continue
+                } else if (abs(nextPointerX - pointerX) >= POINTER_MOVE_PX) {
+                    pointerX = nextPointerX
+                    viewModel.sendCanvasElements(listOf(pointerElement(pointerX, row)))
+                }
+            }
+
+            // 注視決定カウント（選択可能なアイコンにフォーカス中のみ進行）
+            val currentItem = launcherItems[focused]
+            val targetMs = dwellTargetSeconds * 1000L
+            if (currentItem.action != null) {
+                dwellElapsedMs = (dwellElapsedMs + CURSOR_POLL_MS).coerceAtMost(targetMs)
+                val step = ((dwellElapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
+                if (step != lastSentStep) {
+                    lastSentStep = step
+                    viewModel.sendCanvasElements(
+                        listOf(descriptionElement(currentItem, dwellElapsedMs, targetMs)),
+                    )
+                }
+                if (dwellElapsedMs >= targetMs) {
+                    triggerSelection(focused)
+                    return@LaunchedEffect
+                }
+            } else {
+                if (dwellElapsedMs != 0L) {
+                    dwellElapsedMs = 0L
+                    lastSentStep = -1
+                }
+            }
+        }
+    }
+
+    val currentItem = launcherItems[focused]
+    val progress = (dwellElapsedMs.toFloat() / (dwellTargetSeconds * 1000f)).coerceIn(0f, 1f)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("視線ランチャー (${dwellTargetSeconds}秒決定)") },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            viewModel.closeCanvas()
+                            onBack()
+                        },
+                    ) {
+                        Text("戻る")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = if (isGlassConnected) {
+                    "首を動かしてアイコンに合わせ、${dwellTargetSeconds}秒あて続けると自動で決定します（中央「中」は待機ゾーン／シングルタップで即決定・長押しで正面リセット）。"
+                } else {
+                    "未接続：スマホ上でアイコンをタップしてプレビューできます（SABERA 接続中は首の動きで動きます）。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isGlassConnected) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("決定までの秒数:", style = MaterialTheme.typography.labelLarge)
+                listOf(2, 3, 4).forEach { sec ->
+                    FilterChip(
+                        selected = dwellTargetSeconds == sec,
+                        onClick = {
+                            dwellTargetSeconds = sec
+                            dwellElapsedMs = 0L
+                        },
+                        label = { Text("${sec}秒") },
+                    )
+                }
+            }
+
+            // グリッドプレビュー（スマホ上でもタップ可能）
+            (0 until GRID_ROWS).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    (0 until GRID_COLUMNS).forEach { column ->
+                        val index = row * GRID_COLUMNS + column
+                        val item = launcherItems[index]
+                        val bmp = icons[index].let { if (index == focused) it.second else it.first }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable {
+                                focused = index
+                                dwellElapsedMs = 0L
+                            },
+                        ) {
+                            Image(
+                                bitmap = bmp.preview,
+                                contentDescription = item.label,
+                                modifier = Modifier.size(72.dp),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (index == focused) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = currentItem.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (currentItem.action != null) {
+                        val remainSec = ((dwellTargetSeconds * 1000L - dwellElapsedMs).coerceAtLeast(0L)) / 1000f
+                        String.format(Locale.US, "%s  |  決定まで %.1f 秒", currentItem.subtitle, remainSec)
+                    } else {
+                        currentItem.subtitle
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace,
+                )
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { triggerSelection(focused) },
+                    enabled = currentItem.action != null,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("今すぐ決定")
+                }
+                OutlinedButton(
+                    onClick = { recenterSignal++ },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("正面リセット")
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    viewModel.closeCanvas()
+                    onBack()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("メイン画面へ戻る")
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+private fun descriptionElement(
+    item: StudyLauncherItem,
+    elapsedMs: Long,
+    targetMs: Long,
+): CommandManager.CanvasElement {
+    val line2 = if (item.action == null) {
+        "首を動かして選択 (${targetMs / 1000}秒で決定)"
+    } else {
+        val filled = ((elapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
+        val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
+        val remainSec = ceil((targetMs - elapsedMs).coerceAtLeast(0L) / 1000.0).toInt()
+        if (remainSec <= 0) "決定！" else "[$bar] 残り${remainSec}秒"
+    }
+    return CommandManager.CanvasElement(
+        id = 0,
+        x = TEXT_X,
+        y = TEXT_Y,
+        width = TEXT_WIDTH,
+        height = TEXT_HEIGHT,
+        text = "${item.label}\n$line2",
+    )
+}
+
+private fun iconX(index: Int): Int = GRID_LEFT + (index % GRID_COLUMNS) * (ICON_SIZE + ICON_GAP)
+
+private fun iconY(index: Int): Int =
+    ICON_TOP_Y + (index / GRID_COLUMNS) * (ICON_SIZE + ICON_ROW_GAP)
+
+private fun columnPosition(current: CommandManager.ImuData, center: CommandManager.ImuData): Float =
+    GRID_COLUMNS / 2f - ImuGestureDetector.normalizeDeltaDegrees(current.yawDegrees - center.yawDegrees) / STEP_DEGREES
+
+private fun columnCellFor(
+    current: CommandManager.ImuData,
+    center: CommandManager.ImuData,
+    currentCell: Int,
+): Int {
+    val position = columnPosition(current, center)
+    return if (abs(position - currentCell) > 0.5f + COLUMN_HYSTERESIS) position.roundToInt() else currentCell
+}
+
+private fun pointerX(position: Float): Int {
+    val cell = position.mod(GRID_COLUMNS.toFloat())
+    return (GRID_LEFT + cell * (ICON_SIZE + ICON_GAP) + (ICON_SIZE - POINTER_SIZE) / 2).roundToInt()
+}
+
+private fun pointerElement(x: Int, row: Int) = CommandManager.CanvasElement(
+    id = POINTER_ELEMENT_ID,
+    x = x,
+    y = ICON_TOP_Y + row * (ICON_SIZE + ICON_ROW_GAP),
+    width = POINTER_SIZE,
+    height = POINTER_SIZE,
+    text = POINTER_TEXT,
+)
+
+private fun rowFor(current: CommandManager.ImuData, center: CommandManager.ImuData, currentRow: Int): Int {
+    val delta = current.pitchDegrees - center.pitchDegrees
+    return when {
+        delta < -ROW_STEP_DEGREES -> 0
+        delta > -ROW_STEP_DEGREES + ROW_HYSTERESIS_DEGREES -> GRID_ROWS - 1
+        else -> currentRow
+    }
+}
