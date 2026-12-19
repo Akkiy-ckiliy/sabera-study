@@ -153,15 +153,41 @@ class SaberaGateway(
         }
     }
 
-    fun updateTimer(remainingSeconds: Int, isPaused: Boolean) {
+    fun updateTimer(
+        remainingSeconds: Int,
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        isPaused: Boolean,
+    ) {
         withCommandManager("updateTimerOnly") { cm ->
-            GlassCanvasRenderer.updateTimerOnly(cm, remainingSeconds, isPaused)
+            GlassCanvasRenderer.updateTimerOnly(
+                commandManager = cm,
+                remainingSeconds = remainingSeconds,
+                currentNumber = currentNumber,
+                totalCount = totalCount,
+                questionText = questionText,
+                isPaused = isPaused,
+            )
         }
     }
 
-    fun showAnswer(answerText: String, isPaused: Boolean) {
+    fun showAnswer(
+        currentNumber: Int,
+        totalCount: Int,
+        questionText: String,
+        answerText: String,
+        isPaused: Boolean,
+    ) {
         withCommandManager("renderAnswer") { cm ->
-            GlassCanvasRenderer.renderAnswer(cm, answerText, isPaused)
+            GlassCanvasRenderer.renderAnswer(
+                commandManager = cm,
+                currentNumber = currentNumber,
+                totalCount = totalCount,
+                questionText = questionText,
+                answerText = answerText,
+                isPaused = isPaused,
+            )
         }
     }
 

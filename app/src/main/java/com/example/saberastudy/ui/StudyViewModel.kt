@@ -207,7 +207,13 @@ class StudyViewModel(
                 lastGestureLabel = sourceLabel,
             )
         }
-        gateway.showAnswer(answerText = card.answer, isPaused = _uiState.value.isPaused)
+        gateway.showAnswer(
+            currentNumber = state.currentIndex + 1,
+            totalCount = state.queue.size,
+            questionText = card.question,
+            answerText = card.answer,
+            isPaused = _uiState.value.isPaused,
+        )
     }
 
     fun onJudgeKnown(sourceLabel: String = "手動 → 覚えた") {
@@ -279,16 +285,35 @@ class StudyViewModel(
         }
 
         if (state.phase == StudyPhase.QUESTION) {
+            val card = state.currentCard ?: return
             if (nextPaused) {
                 timerJob?.cancel()
-                gateway.updateTimer(remainingSeconds = state.remainingSeconds, isPaused = true)
+                gateway.updateTimer(
+                    remainingSeconds = state.remainingSeconds,
+                    currentNumber = state.currentIndex + 1,
+                    totalCount = state.queue.size,
+                    questionText = card.question,
+                    isPaused = true,
+                )
             } else {
-                gateway.updateTimer(remainingSeconds = state.remainingSeconds, isPaused = false)
+                gateway.updateTimer(
+                    remainingSeconds = state.remainingSeconds,
+                    currentNumber = state.currentIndex + 1,
+                    totalCount = state.queue.size,
+                    questionText = card.question,
+                    isPaused = false,
+                )
                 startCountdownLoop()
             }
         } else if (state.phase == StudyPhase.ANSWER_WAIT_JUDGE) {
             val card = state.currentCard ?: return
-            gateway.showAnswer(answerText = card.answer, isPaused = nextPaused)
+            gateway.showAnswer(
+                currentNumber = state.currentIndex + 1,
+                totalCount = state.queue.size,
+                questionText = card.question,
+                answerText = card.answer,
+                isPaused = nextPaused,
+            )
         }
     }
 
@@ -332,8 +357,17 @@ class StudyViewModel(
                     revealAnswer(sourceLabel = "タイマー終了 → 答え表示")
                     return@launch
                 } else {
+                    val card = state.currentCard
                     _uiState.update { it.copy(remainingSeconds = nextSec) }
-                    gateway.updateTimer(remainingSeconds = nextSec, isPaused = false)
+                    if (card != null) {
+                        gateway.updateTimer(
+                            remainingSeconds = nextSec,
+                            currentNumber = state.currentIndex + 1,
+                            totalCount = state.queue.size,
+                            questionText = card.question,
+                            isPaused = false,
+                        )
+                    }
                 }
             }
         }

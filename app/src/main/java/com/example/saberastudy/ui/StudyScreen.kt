@@ -207,36 +207,37 @@ private fun ConnectionCard(
 
 @Composable
 private fun GlassPreviewCard(state: StudyUiState) {
-    val topLeft = when (state.phase) {
-        StudyPhase.IDLE -> "[ READY ]"
-        StudyPhase.QUESTION -> if (state.isPaused) "[ 一時停止 ]" else "[ ${state.remainingSeconds.toString().padStart(2, '0')}s ]"
-        StudyPhase.ANSWER_WAIT_JUDGE -> if (state.isPaused) "[ 一時停止 ]" else "[ 答え ]"
-        StudyPhase.FINISHED -> "[ 完了 ]"
+    val topStatus = when (state.phase) {
+        StudyPhase.IDLE -> "[READY]  ${state.selectedDeck?.cards?.size ?: 0}問"
+        StudyPhase.QUESTION -> {
+            val t = if (state.isPaused) "[一時停止]" else "[${state.remainingSeconds.toString().padStart(2, '0')}s]"
+            "$t  ${state.currentIndex + 1}/${state.queue.size}"
+        }
+        StudyPhase.ANSWER_WAIT_JUDGE -> {
+            val t = if (state.isPaused) "[一時停止]" else "[答え]"
+            "$t  ${state.currentIndex + 1}/${state.queue.size}"
+        }
+        StudyPhase.FINISHED -> "[完了]  ${state.queue.size}/${state.queue.size}"
     }
-    val topRight = when (state.phase) {
-        StudyPhase.IDLE -> state.selectedDeck?.let { "${it.cards.size} 問" } ?: ""
-        StudyPhase.FINISHED -> "${state.queue.size} / ${state.queue.size}"
-        else -> "${state.currentIndex + 1} / ${state.queue.size}"
-    }
-    val mainLine = when (state.phase) {
+    val topBody = when (state.phase) {
         StudyPhase.IDLE -> state.selectedDeck?.title ?: "デッキを選択"
         StudyPhase.FINISHED -> "覚えた: ${state.knownCount} / ${state.queue.size}"
         else -> state.currentCard?.question.orEmpty()
     }
-    val answerLine = when (state.phase) {
+    val bottomMain = when (state.phase) {
         StudyPhase.IDLE -> "スタートを押すとグラスへ表示されます"
-        StudyPhase.QUESTION -> ""
+        StudyPhase.QUESTION -> if (state.isPaused) "長押し: 再開" else "タップ: 答えを見る"
         StudyPhase.ANSWER_WAIT_JUDGE -> state.currentCard?.answer.orEmpty()
         StudyPhase.FINISHED -> if (state.weakCardIds.isNotEmpty()) {
-            "苦手: ${state.weakCardIds.size}問（スマホで復習）"
+            "苦手: ${state.weakCardIds.size}問 (スマホで復習)"
         } else {
             "全問クリア！"
         }
     }
-    val guideLine = when (state.phase) {
+    val bottomSub = when (state.phase) {
         StudyPhase.IDLE -> "オートタイマー ${state.timerSeconds}秒 / うなずき・首振り対応"
-        StudyPhase.QUESTION -> if (state.isPaused) "長押し: 再開" else "タップ: 今すぐ答えを見る"
-        StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき: OK   首振り: 苦手"
+        StudyPhase.QUESTION -> ""
+        StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき:OK / 首振り:苦手"
         StudyPhase.FINISHED -> "お疲れさまでした！"
     }
 
@@ -250,66 +251,65 @@ private fun GlassPreviewCard(state: StudyUiState) {
             .padding(14.dp),
     ) {
         Text(
-            text = "SABERA グラス表示プレビュー (576×360)",
+            text = "SABERA グラス表示プレビュー (上下分割 TOP_BOTTOM)",
             color = neonGreen.copy(alpha = 0.65f),
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
         )
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Spacer(Modifier.height(8.dp))
+        // 上領域（中央揃え）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = topLeft,
+                text = topStatus,
                 color = neonGreen,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = topRight,
-                color = neonGreen,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 15.sp,
+                text = topBody,
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
             )
         }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = mainLine,
-            color = Color.White,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Box(
+
+        HorizontalDivider(color = neonGreen.copy(alpha = 0.3f))
+
+        // 下領域（中央揃え）
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
-            contentAlignment = Alignment.Center,
+                .height(86.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (answerLine.isNotEmpty()) {
+            Text(
+                text = bottomMain,
+                color = neonGreen,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+            )
+            if (bottomSub.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = answerLine,
-                    color = neonGreen,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = bottomSub,
+                    color = neonGreen.copy(alpha = 0.85f),
+                    fontSize = 12.sp,
                     textAlign = TextAlign.Center,
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = neonGreen.copy(alpha = 0.2f))
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = guideLine,
-            color = neonGreen.copy(alpha = 0.85f),
-            fontSize = 12.sp,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
