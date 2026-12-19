@@ -387,16 +387,16 @@ class VoiceAnswerEngine(
         private const val TAG = "VoiceAnswerEngine"
 
         private val SINGLE_DIGIT_ALIASES: Map<String, List<String>> = mapOf(
-            "0" to listOf("ぜろ", "れい", "zero"),
-            "1" to listOf("いち", "一", "one", "わん"),
-            "2" to listOf("に", "二", "two", "つー", "にい"),
-            "3" to listOf("さん", "三", "three"),
-            "4" to listOf("よん", "し", "四", "four"),
-            "5" to listOf("ご", "五", "five", "ごお"),
-            "6" to listOf("ろく", "六", "six"),
+            "0" to listOf("ぜろ", "れい", "zero", "零"),
+            "1" to listOf("いち", "一", "one", "わん", "位置", "市"),
+            "2" to listOf("に", "二", "two", "つー", "にい", "荷", "似", "煮", "仁", "２"),
+            "3" to listOf("さん", "三", "three", "産", "参"),
+            "4" to listOf("よん", "し", "四", "four", "死", "市", "詩"),
+            "5" to listOf("ご", "五", "five", "ごお", "語", "後", "碁"),
+            "6" to listOf("ろく", "六", "six", "録"),
             "7" to listOf("なな", "しち", "七", "seven"),
-            "8" to listOf("はち", "八", "eight"),
-            "9" to listOf("きゅう", "く", "九", "nine"),
+            "8" to listOf("はち", "八", "eight", "蜂", "鉢"),
+            "9" to listOf("きゅう", "く", "九", "nine", "急", "球", "区", "苦"),
         )
 
         fun supportsExternalAudioSource(): Boolean =

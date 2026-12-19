@@ -176,6 +176,7 @@ fun GlassLauncherScreen(
     var latchedKey by remember { mutableStateOf<String?>(null) }
     var dwellElapsedMs by remember { mutableLongStateOf(0L) }
     var recenterRequested by remember { mutableStateOf(false) }
+    var isLauncherFrozen by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var startedStudy by remember { mutableStateOf(false) }
 
@@ -216,9 +217,11 @@ fun GlassLauncherScreen(
     val targetsRef = remember { MutableStateFlow(targets) }
     val bitmapsRef = remember { MutableStateFlow(targetBitmaps) }
     val capturingRef = remember { MutableStateFlow(isCapturingScreenshot) }
+    val frozenRef = remember { MutableStateFlow(isLauncherFrozen) }
     targetsRef.value = targets
     bitmapsRef.value = targetBitmaps
     capturingRef.value = isCapturingScreenshot
+    frozenRef.value = isLauncherFrozen
 
     // 画面構成が変わったときにグラスキャンバスを再描画するキー
     val screenVersionKey = remember(stage, safePage, state.audioEnabled, state.mode, state.timerSeconds) {
@@ -343,17 +346,40 @@ fun GlassLauncherScreen(
             viewModel.gestureEvents.collect { gesture ->
                 when (gesture) {
                     GestureType.SINGLE_TAP -> {
-                        val currentTargets = targetsRef.value
-                        val t = currentTargets.getOrNull(lockedIndex)
-                        if (t != null) latestExecuteAction(t)
+                        if (!frozenRef.value) {
+                            val currentTargets = targetsRef.value
+                            val t = currentTargets.getOrNull(lockedIndex)
+                            if (t != null) latestExecuteAction(t)
+                        }
                     }
 
                     GestureType.HOLD -> {
-                        recenterRequested = true
-                        statusNotice = "長押し: 照準を正面リセット"
+                        if (!frozenRef.value) {
+                            recenterRequested = true
+                            statusNotice = "長押し: 照準を正面リセット"
+                        }
                     }
 
-                    GestureType.DOUBLE_TAP -> Unit
+                    GestureType.DOUBLE_TAP -> {
+                        val nextFrozen = !frozenRef.value
+                        isLauncherFrozen = nextFrozen
+                        frozenRef.value = nextFrozen
+                        dwellElapsedMs = 0L
+                        statusNotice = if (nextFrozen) {
+                            "2回押し: ランチャー一時停止（2回押しで再開）"
+                        } else {
+                            recenterRequested = true
+                            "2回押し: ランチャー再開"
+                        }
+                        if (nextFrozen) {
+                            viewModel.sendCanvasElements(
+                                listOf(
+                                    frozenHudElement(),
+                                    reticleElement(aimX, aimY),
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -431,8 +457,8 @@ fun GlassLauncherScreen(
 
         while (isActive && !startedStudy) {
             delay(POLL_MS)
-            // スクショ撮影中は BLE 帯域と画面静止を保つため送信を一時停止する
-            if (capturingRef.value) continue
+            // スクショ撮影中・一時停止中（2回押し）は照準追従とロックオンを止める
+            if (capturingRef.value || frozenRef.value) continue
 
             val data = imuFlow.value
             val latestUi = viewModel.uiState.value
@@ -746,12 +772,13 @@ fun GlassLauncherScreen(
 
                 Text(
                     text = when {
+                        isLauncherFrozen -> "⏸ ランチャー一時停止中（2回押しで再開）"
                         currentTarget != null -> "LOCK: ${currentTarget.label}"
                         stage == LauncherStage.SELECT_DECK -> "PAGE ${safePage + 1}/$totalPages  |  的に [+] を合わせる"
                         stage == LauncherStage.PICK_TIMER -> "解答時間を選択: 1秒 / 3秒 / 5秒 / 8秒"
                         else -> "${pickedDeck?.title.orEmpty()}  |  設定して ▶開始"
                     },
-                    color = neonGreen,
+                    color = if (isLauncherFrozen) Color(0xFFFFB74D) else neonGreen,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     modifier = Modifier
@@ -1115,4 +1142,13 @@ private fun recenterHudElement() = CommandManager.CanvasElement(
     width = HUD_TEXT_W,
     height = HUD_TEXT_H,
     text = "照準を正面にリセットしました\n的に [+] を合わせてください",
+)
+
+private fun frozenHudElement() = CommandManager.CanvasElement(
+    id = 0,
+    x = HUD_TEXT_X,
+    y = HUD_TEXT_Y,
+    width = HUD_TEXT_W,
+    height = HUD_TEXT_H,
+    text = "[ランチャー一時停止中]\n2回押しで再開します",
 )
