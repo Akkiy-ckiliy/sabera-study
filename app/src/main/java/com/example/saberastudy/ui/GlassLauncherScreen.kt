@@ -71,10 +71,11 @@ private const val CANVAS_HEIGHT = 296f
 
 private const val TARGET_SIZE = 88
 
-// 照準レティクル（FPS クロスヘア）の設定
+// 照準レティクル（ずっと [+] 固定）
 private const val RETICLE_ELEMENT_ID = 1
-private const val RETICLE_W = 64
-private const val RETICLE_H = 36
+private const val RETICLE_W = 56
+private const val RETICLE_H = 32
+private const val RETICLE_TEXT = "[+]"
 private const val RETICLE_MOVE_THRESHOLD_PX = 6
 
 // 初期照準位置（下段中央の空白スペースのど真ん中）
@@ -253,14 +254,13 @@ fun GlassLauncherScreen(
 
         var lastSentReticleX = aimX.roundToInt()
         var lastSentReticleY = aimY.roundToInt()
-        var lastSentLocked = false
         var lastSentStep = -1
 
         // 初期描画: HUD テキスト + 中央クロスヘア + 5 ターゲット画像
         viewModel.sendCanvas(
             listOf(
                 hudElement(target = null, elapsedMs = 0L, targetMs = dwellTargetSeconds * 1000L),
-                reticleElement(aimX, aimY, locked = false),
+                reticleElement(aimX, aimY),
             ),
         )
         aimTargets.forEachIndexed { idx, target ->
@@ -293,7 +293,6 @@ fun GlassLauncherScreen(
                 lastSentStep = -1
                 lastSentReticleX = aimX.roundToInt()
                 lastSentReticleY = aimY.roundToInt()
-                lastSentLocked = false
 
                 if (prevLocked >= 0) {
                     val prevTarget = aimTargets[prevLocked]
@@ -309,7 +308,7 @@ fun GlassLauncherScreen(
                 viewModel.sendCanvasElements(
                     listOf(
                         recenterHudElement(),
-                        reticleElement(aimX, aimY, locked = false),
+                        reticleElement(aimX, aimY),
                     ),
                 )
                 continue
@@ -326,7 +325,6 @@ fun GlassLauncherScreen(
                 aimY = nextY
 
                 val nextLocked = findLockedTargetIndex(nextX, nextY, lockedIndex)
-                val isLockedNow = nextLocked >= 0
 
                 if (nextLocked != lockedIndex) {
                     val prev = lockedIndex
@@ -360,7 +358,6 @@ fun GlassLauncherScreen(
 
                     lastSentReticleX = nextX.roundToInt()
                     lastSentReticleY = nextY.roundToInt()
-                    lastSentLocked = isLockedNow
                     viewModel.sendCanvasElements(
                         listOf(
                             hudElement(
@@ -368,7 +365,7 @@ fun GlassLauncherScreen(
                                 elapsedMs = 0L,
                                 targetMs = dwellTargetSeconds * 1000L,
                             ),
-                            reticleElement(nextX, nextY, locked = isLockedNow),
+                            reticleElement(nextX, nextY),
                         ),
                     )
                     continue
@@ -377,13 +374,11 @@ fun GlassLauncherScreen(
                     val ry = nextY.roundToInt()
                     val movedEnough =
                         abs(rx - lastSentReticleX) >= RETICLE_MOVE_THRESHOLD_PX ||
-                            abs(ry - lastSentReticleY) >= RETICLE_MOVE_THRESHOLD_PX ||
-                            isLockedNow != lastSentLocked
+                            abs(ry - lastSentReticleY) >= RETICLE_MOVE_THRESHOLD_PX
                     if (movedEnough) {
                         lastSentReticleX = rx
                         lastSentReticleY = ry
-                        lastSentLocked = isLockedNow
-                        viewModel.sendCanvasElements(listOf(reticleElement(nextX, nextY, locked = isLockedNow)))
+                        viewModel.sendCanvasElements(listOf(reticleElement(nextX, nextY)))
                     }
                 }
             }
@@ -506,18 +501,18 @@ fun GlassLauncherScreen(
                     )
                 }
 
-                // 動く FPS クロスヘア照準
+                // 動く [+] 照準（常時固定）
                 Box(
                     modifier = Modifier.offset {
                         IntOffset(
-                            x = ((aimX - 24f) * scaleX).roundToInt(),
-                            y = ((aimY - 14f) * scaleY).roundToInt(),
+                            x = ((aimX - 20f) * scaleX).roundToInt(),
+                            y = ((aimY - 12f) * scaleY).roundToInt(),
                         )
                     },
                 ) {
                     Text(
-                        text = if (lockedIndex >= 0) "<+>" else "[+]",
-                        color = if (lockedIndex >= 0) Color(0xFFFFEA00) else neonGreen,
+                        text = RETICLE_TEXT,
+                        color = neonGreen,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -632,7 +627,7 @@ private fun findLockedTargetIndex(x: Float, y: Float, currentLocked: Int): Int {
     return bestIdx
 }
 
-private fun reticleElement(aimX: Float, aimY: Float, locked: Boolean): CommandManager.CanvasElement {
+private fun reticleElement(aimX: Float, aimY: Float): CommandManager.CanvasElement {
     val x = (aimX - RETICLE_W / 2f).roundToInt().coerceIn(0, (CANVAS_WIDTH - RETICLE_W).toInt())
     val y = (aimY - RETICLE_H / 2f).roundToInt().coerceIn(0, (HUD_TEXT_Y - RETICLE_H).coerceAtLeast(0))
     return CommandManager.CanvasElement(
@@ -641,7 +636,7 @@ private fun reticleElement(aimX: Float, aimY: Float, locked: Boolean): CommandMa
         y = y,
         width = RETICLE_W,
         height = RETICLE_H,
-        text = if (locked) "<+>" else "[+]",
+        text = RETICLE_TEXT,
     )
 }
 
