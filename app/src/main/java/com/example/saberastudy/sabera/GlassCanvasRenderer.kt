@@ -110,15 +110,15 @@ object GlassCanvasRenderer {
         isPaused: Boolean,
     ) {
         val status = when {
-            isPaused -> "[一時停止]"
-            isListening -> "[音声 聴取中]"
-            else -> "[音声 準備中]"
+            isPaused -> "[MIC OFF / 停止]"
+            isListening -> "[MIC ON]"
+            else -> "[MIC OFF]"
         }
         val topRaw = "$status  $currentNumber/$totalCount\n$questionText"
-        val bottomRaw = if (isPaused) {
-            "一時停止中\n長押し: 中断"
-        } else {
-            "声で答えてください\nタップ:答え / 長押し:中断"
+        val bottomRaw = when {
+            isPaused -> "一時停止中\n長押し: 中断"
+            isListening -> "話してください\nタップ:答え / 長押し:中断"
+            else -> "マイク準備中...\nタップ:答え / 長押し:中断"
         }
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
@@ -145,9 +145,9 @@ object GlassCanvasRenderer {
         val badge = if (isCorrect) "[○ 正解!]" else "[× 不正解]"
         val topRaw = "$badge  $currentNumber/$totalCount\n$questionText\n→ $answerText"
         val recogLine = when {
-            recognizedText.isNotBlank() -> "認識: 「$recognizedText」"
-            !errorMessage.isNullOrBlank() -> errorMessage
-            else -> "聞き取れませんでした"
+            recognizedText.isNotBlank() -> "[MIC OFF] 認識:「$recognizedText」"
+            !errorMessage.isNullOrBlank() -> "[MIC OFF] $errorMessage"
+            else -> "[MIC OFF] 聞き取れませんでした"
         }
         val bottomRaw = "$recogLine\nタップ:次へ / 長押し:中断"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)

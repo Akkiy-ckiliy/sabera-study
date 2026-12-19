@@ -157,6 +157,10 @@ fun StudyScreen(
                 onDisconnectClick = { viewModel.disconnectGlass() },
             )
 
+            if (state.mode == StudyMode.VOICE_ANSWER || state.isVoiceListening) {
+                MicStatusBanner(state = state)
+            }
+
             GlassPreviewCard(state = state)
 
             when (state.phase) {
@@ -208,6 +212,46 @@ fun StudyScreen(
             )
 
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun MicStatusBanner(state: StudyUiState) {
+    val isOn = state.isVoiceListening
+    val bgColor = if (isOn) Color(0xFFB71C1C) else Color(0xFF37474F)
+    val label = if (isOn) "● MIC ON（聴取中）" else "○ MIC OFF（待機中）"
+    val sub = when {
+        isOn && state.partialVoiceText.isNotBlank() -> "「${state.partialVoiceText}」"
+        isOn -> "そのまま声で答えてください"
+        state.phase == StudyPhase.VOICE_RESULT -> "判定表示中"
+        state.phase == StudyPhase.IDLE -> "学習スタートで自動 ON"
+        else -> state.voiceStatusMessage ?: "停止中"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = label,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = sub,
+                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
@@ -278,8 +322,8 @@ private fun GlassPreviewCard(state: StudyUiState) {
         StudyPhase.IDLE -> "[READY]  ${state.selectedDeck?.cards?.size ?: 0}問"
         StudyPhase.QUESTION -> {
             val t = when {
-                state.isPaused -> "[一時停止]"
-                state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "[音声 聴取中]" else "[音声 準備中]"
+                state.isPaused -> "[MIC OFF / 停止]"
+                state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "[MIC ON]" else "[MIC OFF]"
                 else -> "[${state.remainingSeconds.toString().padStart(2, '0')}s]"
             }
             "$t  ${state.currentIndex + 1}/${state.queue.size}"
@@ -312,14 +356,14 @@ private fun GlassPreviewCard(state: StudyUiState) {
         StudyPhase.IDLE -> "スタートでグラスへ表示"
         StudyPhase.QUESTION -> when {
             state.isPaused -> "一時停止中"
-            state.mode == StudyMode.VOICE_ANSWER -> "声で答えてください"
+            state.mode == StudyMode.VOICE_ANSWER -> if (state.isVoiceListening) "話してください" else "マイク準備中..."
             else -> "タップ: 答えを見る"
         }
         StudyPhase.ANSWER_WAIT_JUDGE -> "うなずき:OK / 首振り:苦手"
         StudyPhase.VOICE_RESULT -> when {
-            state.lastVoiceText.isNotBlank() -> "認識: 「${state.lastVoiceText}」"
-            !state.voiceStatusMessage.isNullOrBlank() -> state.voiceStatusMessage
-            else -> "聞き取れませんでした"
+            state.lastVoiceText.isNotBlank() -> "[MIC OFF] 認識:「${state.lastVoiceText}」"
+            !state.voiceStatusMessage.isNullOrBlank() -> "[MIC OFF] ${state.voiceStatusMessage}"
+            else -> "[MIC OFF] 聞き取れませんでした"
         }
         StudyPhase.FINISHED -> "タップ / 長押し: 戻る"
     }
@@ -566,11 +610,11 @@ private fun ActiveStudyControls(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val statusTitle = when {
-                        state.phase == StudyPhase.VOICE_RESULT && state.lastVoiceCorrect == true -> "○ 正解！"
-                        state.phase == StudyPhase.VOICE_RESULT -> "× 不正解 / 要復習"
-                        state.isPaused -> "一時停止中"
-                        state.isVoiceListening -> "マイク聴取中… 声で答えてください"
-                        else -> state.voiceStatusMessage ?: "音声認識を準備中..."
+                        state.phase == StudyPhase.VOICE_RESULT && state.lastVoiceCorrect == true -> "○ 正解！ (MIC OFF)"
+                        state.phase == StudyPhase.VOICE_RESULT -> "× 不正解 / 要復習 (MIC OFF)"
+                        state.isPaused -> "一時停止中 (MIC OFF)"
+                        state.isVoiceListening -> "● MIC ON：聴取中… 声で答えてください"
+                        else -> "○ MIC OFF：${state.voiceStatusMessage ?: "準備中..."}"
                     }
                     Text(statusTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                     if (state.partialVoiceText.isNotBlank()) {
