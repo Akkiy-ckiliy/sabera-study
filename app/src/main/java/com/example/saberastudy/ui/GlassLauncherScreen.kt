@@ -110,8 +110,8 @@ private const val DECKS_PER_PAGE = 2
 private const val DECK_DWELL_MS = 2500L
 private const val PAGE_DWELL_MS = 2000L
 private const val CONFIG_DWELL_MS = 2000L
-private const val TIMER_OPEN_DWELL_MS = 900L
-private const val TIMER_PICK_DWELL_MS = 1500L
+private const val TIMER_OPEN_DWELL_MS = 2000L
+private const val TIMER_PICK_DWELL_MS = 2000L
 
 private val TIMER_OPTIONS = listOf(1, 3, 5, 8)
 
@@ -704,7 +704,7 @@ fun GlassLauncherScreen(
                     LauncherStage.CONFIGURE_STUDY ->
                         "読み上げ・マイクを切替、タイマーに合わせると 1/3/5/8秒 の選択画面が開きます。右下の ▶ 開始 でスタート！"
                     LauncherStage.PICK_TIMER ->
-                        "1秒・3秒・5秒・8秒 のいずれかに照準 [+] を 1.5 秒合わせて選択（タップでも即決定）。"
+                        "1秒・3秒・5秒・8秒 のいずれかに照準 [+] を 2 秒合わせて選択（タップでも即決定）。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1026,7 +1026,7 @@ private fun buildTimerPickerTargets(currentSeconds: Int): List<LauncherTarget> {
             iconType = LauncherIconType.TIMER,
             shortLabel = if (isSelected) "${sec}秒★" else "${sec}秒",
             label = if (isSelected) "${sec}秒（現在選択中）" else "解答時間を ${sec}秒 にする",
-            subtitle = "1.5秒合わせで決定して設定へ戻る",
+            subtitle = "2秒合わせで決定して設定へ戻る",
             dwellMs = TIMER_PICK_DWELL_MS,
             action = TargetAction.SelectTimerSeconds(sec),
         )
