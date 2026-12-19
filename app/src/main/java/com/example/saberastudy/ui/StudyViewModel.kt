@@ -183,11 +183,18 @@ class StudyViewModel(
         startSession(cards = deck.cards, isReview = false)
     }
 
-    fun startWeakReview() {
+    fun startWeakReview(fromLauncher: Boolean = false) {
         val weakCards = _uiState.value.weakCards
         if (weakCards.isEmpty()) return
-        startedFromLauncher = false
+        startedFromLauncher = fromLauncher
         startSession(cards = weakCards, isReview = true)
+    }
+
+    fun startRandomMixDeck(count: Int = 8, fromLauncher: Boolean = false) {
+        val allCards = _uiState.value.decks.flatMap { it.cards }
+        if (allCards.isEmpty()) return
+        startedFromLauncher = fromLauncher
+        startSession(cards = allCards.shuffled().take(count), isReview = false)
     }
 
     private fun startSession(cards: List<FlashCard>, isReview: Boolean) {
