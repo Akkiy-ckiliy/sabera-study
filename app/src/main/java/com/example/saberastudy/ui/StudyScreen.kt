@@ -67,10 +67,21 @@ fun StudyScreen(
     var showLayoutDebug by remember { mutableStateOf(false) }
     var showGlassLauncher by remember { mutableStateOf(false) }
     var showMicTest by remember { mutableStateOf(false) }
+    var hasAutoOpenedLauncher by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.returnToLauncherEvents.collect {
             showGlassLauncher = true
+        }
+    }
+
+    // SABERA 接続直後に自動でランチャーを開き、完全ハンズフリー体験へ移行
+    LaunchedEffect(state.isGlassConnected) {
+        if (state.isGlassConnected && !hasAutoOpenedLauncher && state.phase == StudyPhase.IDLE) {
+            hasAutoOpenedLauncher = true
+            showGlassLauncher = true
+        } else if (!state.isGlassConnected) {
+            hasAutoOpenedLauncher = false
         }
     }
 
@@ -97,16 +108,10 @@ fun StudyScreen(
         GlassLauncherScreen(
             viewModel = viewModel,
             isGlassConnected = state.isGlassConnected,
-            isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
-            onAction = { action ->
+            onRequestAudioPermission = onRequestAudioPermission,
+            onStartStudy = { deckId ->
                 showGlassLauncher = false
-                when (action) {
-                    is LauncherAction.StartDeck -> {
-                        if (state.mode == StudyMode.VOICE_ANSWER) onRequestAudioPermission()
-                        viewModel.startDeckById(action.deckId, fromLauncher = true)
-                    }
-                    LauncherAction.CloseLauncher -> Unit
-                }
+                viewModel.startDeckById(deckId, fromLauncher = true)
             },
             onBack = { showGlassLauncher = false },
         )
@@ -536,14 +541,22 @@ private fun IdleSetupSection(
     onOpenLauncherClick: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(
+        Button(
             onClick = onOpenLauncherClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(54.dp),
         ) {
-            Text("FPS 照準ランチャーで選ぶ（3秒決定）", fontWeight = FontWeight.Bold)
+            Text("グラス ランチャーを開く（科目選択 → 設定 → 開始）", fontWeight = FontWeight.Bold)
         }
+
+        HorizontalDivider()
+
+        Text(
+            "スマホ側から手動で設定・開始（補助）",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Text("学習モード", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,6 +4,19 @@ object DeckRepository {
 
     fun getPresetDecks(): List<StudyDeck> = listOf(
         StudyDeck(
+            id = "easy_mic_demo",
+            title = "超かんたん体験（マイクお試し）",
+            description = "音声回答デモ向け・すぐ答えられる（6問）",
+            cards = listOf(
+                FlashCard("em1", "日本の首都は？", "東京", listOf("東京", "とうきょう", "tokyo")),
+                FlashCard("em2", "リンゴを英語で言うと？", "アップル (apple)", listOf("アップル", "あっぷる", "apple")),
+                FlashCard("em3", "1 + 1 は？", "2", listOf("2", "に", "二", "ツー")),
+                FlashCard("em4", "太陽が昇る方角は？", "東", listOf("東", "ひがし")),
+                FlashCard("em5", "日本一高い山は？", "富士山", listOf("富士山", "ふじさん", "ふじ")),
+                FlashCard("em6", "犬を英語で言うと？", "ドッグ (dog)", listOf("ドッグ", "どっぐ", "dog")),
+            ),
+        ),
+        StudyDeck(
             id = "sabera_demo",
             title = "SABERA・XR 豆知識",
             description = "体験会デモ向け（8問）",
@@ -46,13 +59,13 @@ object DeckRepository {
                 ),
                 FlashCard(
                     "sd7",
-                    "うなずき判定に使う IMU 軸は？",
+                    "縦の動き判定に使う IMU 軸は？",
                     "Pitch（縦の傾き）",
                     listOf("pitch", "ピッチ", "ぴっち", "縦"),
                 ),
                 FlashCard(
                     "sd8",
-                    "首振り判定に使う IMU 軸は？",
+                    "横の動き判定に使う IMU 軸は？",
                     "Yaw（横の回転）",
                     listOf("yaw", "ヨー", "よー", "横"),
                 ),
@@ -107,6 +120,51 @@ object DeckRepository {
                 FlashCard("it8", "Docker コンテナの設計図ファイルは？", "Dockerfile", listOf("dockerfile", "ドッカーファイル", "どっかーふぁいる")),
                 FlashCard("it9", "DNS の主な役割は？", "ドメイン名と IP アドレスの変換", listOf("名前解決", "なまえかいけつ", "ipアドレス", "ドメイン", "変換")),
                 FlashCard("it10", "Git で変更を履歴に記録するコマンド", "git commit", listOf("git commit", "commit", "コミット", "ギットコミット")),
+            ),
+        ),
+        StudyDeck(
+            id = "world_history",
+            title = "世界史 一問一答",
+            description = "重要年号・出来事（8問）",
+            cards = listOf(
+                FlashCard("wh1", "1492年 コロンブスが到達した地域は？", "アメリカ大陸（新大陸）", listOf("アメリカ", "新大陸", "あめりか", "サンサルバドル")),
+                FlashCard("wh2", "1517年 ルターが始めた運動は？", "宗教改革", listOf("宗教改革", "しゅうきょうかいかく")),
+                FlashCard("wh3", "1776年 独立宣言を出した国は？", "アメリカ合衆国", listOf("アメリカ", "アメリカ合衆国", "あめりか")),
+                FlashCard("wh4", "1789年 バスティーユ襲撃で起きた革命", "フランス革命", listOf("フランス革命", "ふらんすかくめい")),
+                FlashCard("wh5", "18世紀後半 イギリスで起きた産業変化", "産業革命", listOf("産業革命", "さんぎょうかいかく")),
+                FlashCard("wh6", "1914年 サラエボ事件が契機の大戦は？", "第一次世界大戦", listOf("第一次世界大戦", "だいいちじせかいたいせん", "第1次世界大戦")),
+                FlashCard("wh7", "1945年 平和維持のため設立された機関", "国際連合（国連）", listOf("国連", "国際連合", "こくれん", "こくさいれんごう")),
+                FlashCard("wh8", "1989年 冷戦終結の象徴となった出来事", "ベルリンの壁崩壊", listOf("ベルリンの壁", "べるりんのかべ", "壁崩壊")),
+            ),
+        ),
+        StudyDeck(
+            id = "science_basic",
+            title = "理科（物理・化学）",
+            description = "法則・元素記号（8問）",
+            cards = listOf(
+                FlashCard("sc1", "力 F・質量 m・加速度 a の関係式は？", "F = ma（運動方程式）", listOf("fma", "エフイコールエムエー", "運動方程式", "うんどうほうていしき")),
+                FlashCard("sc2", "オームの法則の式は？", "V = IR（電圧＝電流×抵抗）", listOf("vir", "ブイイコールアイアール", "オーム")),
+                FlashCard("sc3", "元素記号 Fe は何の金属？", "鉄（てつ）", listOf("鉄", "てつ", "アイアン")),
+                FlashCard("sc4", "元素記号 Au は何の金属？", "金（きん）", listOf("金", "きん", "ゴールド")),
+                FlashCard("sc5", "真空中の光の速さは約何万 km/秒？", "約 30万 km/秒", listOf("30万", "さんじゅうまん", "30")),
+                FlashCard("sc6", "植物が光から栄養を作る働きは？", "光合成", listOf("光合成", "こうごうせい")),
+                FlashCard("sc7", "水の化学式は？", "H2O", listOf("h2o", "エイチツーオー", "えいちつーおー")),
+                FlashCard("sc8", "音の速さ（常温空気中）は約何 m/秒？", "約 340 m/秒", listOf("340", "さんびゃくよんじゅう")),
+            ),
+        ),
+        StudyDeck(
+            id = "economy_terms",
+            title = "ビジネス・経済用語",
+            description = "就活・ニュース頻出（8問）",
+            cards = listOf(
+                FlashCard("ec1", "GDP は日本語で何の略？", "国内総生産", listOf("国内総生産", "こくないそうせいさん")),
+                FlashCard("ec2", "物価が継続的に上がり続ける現象は？", "インフレーション（インフレ）", listOf("インフレ", "インフレーション", "いんふれ")),
+                FlashCard("ec3", "KPI は何の指標？", "重要業績評価指標", listOf("重要業績評価指標", "業績", "目標指標")),
+                FlashCard("ec4", "MVP（開発用語）は何の略？", "実用最小限の製品", listOf("実用最小限", "最小限", "ミニマムバイアブルプロダクト")),
+                FlashCard("ec5", "ROE は何の効率を示す指標？", "自己資本利益率", listOf("自己資本利益率", "じこしほんりえきりつ", "自己資本")),
+                FlashCard("ec6", "1ドル150円→160円は円高・円安どっち？", "円安", listOf("円安", "えんやす")),
+                FlashCard("ec7", "BtoB はどんな取引形態？", "企業間取引（法人向け）", listOf("企業間", "法人向け", "企業間取引", "法人")),
+                FlashCard("ec8", "サブスクリプションとはどんな課金？", "定額制の継続利用モデル", listOf("定額", "定額制", "継続", "サブスク")),
             ),
         ),
     )

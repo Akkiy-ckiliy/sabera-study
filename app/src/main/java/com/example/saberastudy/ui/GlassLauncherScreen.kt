@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,7 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.jigglass.glass.CommandManager
 import app.jigglass.glass.GestureType
+import com.example.saberastudy.model.StudyDeck
+import com.example.saberastudy.model.StudyMode
 import com.example.saberastudy.sabera.ImuGestureDetector
+import com.example.saberastudy.sabera.LauncherIconBitmap
 import com.example.saberastudy.sabera.LauncherIconRenderer
 import com.example.saberastudy.sabera.LauncherIconType
 import kotlinx.coroutines.delay
@@ -65,10 +68,9 @@ import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-// キャンバス全体 576x360 のうち下端見切れ防止で y <= 292 を使用
+// キャンバス 576x360 のうち見切れ防止のため y <= 292 を使用
 private const val CANVAS_WIDTH = 576f
 private const val CANVAS_HEIGHT = 296f
-
 private const val TARGET_SIZE = 88
 
 // 照準レティクル（ずっと [+] 固定）
@@ -78,37 +80,56 @@ private const val RETICLE_H = 32
 private const val RETICLE_TEXT = "[+]"
 private const val RETICLE_MOVE_THRESHOLD_PX = 6
 
-// 初期照準位置（下段中央の空白スペースのど真ん中）
+// 初期照準位置（下段中央の空白スペース）
 private const val CENTER_AIM_X = 288f
 private const val CENTER_AIM_Y = 160f
 
-// 頭の回転角度 → 画面移動量のスケール（端でピタッと止まる）
-private const val YAW_RANGE_DEG = 24f    // 左右 ±24° で端のターゲットへ到達
-private const val PITCH_RANGE_DEG = 15f  // 上下 ±15° で上段ターゲットへ到達
-private const val AIM_MIN_X = 56f
-private const val AIM_MAX_X = 520f
+// 頭の回転角度 → 画面移動量のスケール（端はクランプ）
+private const val YAW_RANGE_DEG = 24f
+private const val PITCH_RANGE_DEG = 15f
+private const val AIM_MIN_X = 48f
+private const val AIM_MAX_X = 528f
 private const val AIM_MIN_Y = 34f
 private const val AIM_MAX_Y = 196f
 
-// ロックオン当たり判定（エイムアシスト付きヒステリシス）
+// ロックオン当たり判定（エイムアシスト付き）
 private const val LOCK_ENTER_RADIUS_PX = 62f
 private const val LOCK_KEEP_RADIUS_PX = 76f
 
-// 下部 HUD テキスト（見切れ防止 y <= 292）
-private const val HUD_TEXT_X = 36
+// 下部 HUD テキスト
+private const val HUD_TEXT_X = 32
 private const val HUD_TEXT_Y = 224
-private const val HUD_TEXT_W = 504
+private const val HUD_TEXT_W = 512
 private const val HUD_TEXT_H = 68
 
 private const val POLL_MS = 80L
 private const val PROGRESS_STEPS = 6
+private const val DECKS_PER_PAGE = 3
 
-sealed interface LauncherAction {
-    data class StartDeck(val deckId: String) : LauncherAction
-    data object CloseLauncher : LauncherAction
+private const val DECK_DWELL_MS = 2500L
+private const val PAGE_DWELL_MS = 2000L
+private const val CONFIG_DWELL_MS = 2000L
+
+private val TIMER_OPTIONS = listOf(1, 3, 5, 8)
+
+private enum class LauncherStage {
+    SELECT_DECK,
+    CONFIGURE_STUDY,
 }
 
-private data class AimTarget(
+private sealed interface TargetAction {
+    data class PickDeck(val deckId: String) : TargetAction
+    data object PrevPage : TargetAction
+    data object NextPage : TargetAction
+    data object ToggleAudio : TargetAction
+    data object ToggleMic : TargetAction
+    data object CycleTimer : TargetAction
+    data object BackToDecks : TargetAction
+    data object StartStudy : TargetAction
+}
+
+private data class LauncherTarget(
+    val key: String,
     val imageId: Int,
     val centerX: Float,
     val centerY: Float,
@@ -116,100 +137,157 @@ private data class AimTarget(
     val shortLabel: String,
     val label: String,
     val subtitle: String,
-    val action: LauncherAction,
+    val dwellMs: Long,
+    val action: TargetAction,
 ) {
     val left: Int get() = (centerX - TARGET_SIZE / 2f).roundToInt()
     val top: Int get() = (centerY - TARGET_SIZE / 2f).roundToInt()
 }
-
-// 5 つのターゲットを周囲に配置し、下段中央 (288, 160) を初期エイム位置として空ける
-private val aimTargets = listOf(
-    AimTarget(
-        imageId = 0,
-        centerX = 112f,
-        centerY = 58f,
-        iconType = LauncherIconType.GLASSES,
-        shortLabel = "XR",
-        label = "SABERA・XR 豆知識",
-        subtitle = "体験会デモ向け（8問）",
-        action = LauncherAction.StartDeck("sabera_demo"),
-    ),
-    AimTarget(
-        imageId = 1,
-        centerX = 288f,
-        centerY = 58f,
-        iconType = LauncherIconType.ENGLISH,
-        shortLabel = "英単語",
-        label = "英単語（大学・TOEIC）",
-        subtitle = "スキマ時間暗記（10問）",
-        action = LauncherAction.StartDeck("english_basic"),
-    ),
-    AimTarget(
-        imageId = 2,
-        centerX = 464f,
-        centerY = 58f,
-        iconType = LauncherIconType.TORII,
-        shortLabel = "日本史",
-        label = "日本史 一問一答",
-        subtitle = "年号・歴史用語（10問）",
-        action = LauncherAction.StartDeck("jp_history"),
-    ),
-    AimTarget(
-        imageId = 3,
-        centerX = 112f,
-        centerY = 160f,
-        iconType = LauncherIconType.CODE,
-        shortLabel = "IT用語",
-        label = "IT・CS 基礎用語",
-        subtitle = "基本情報・開発用語（10問）",
-        action = LauncherAction.StartDeck("it_terms"),
-    ),
-    AimTarget(
-        imageId = 4,
-        centerX = 464f,
-        centerY = 160f,
-        iconType = LauncherIconType.CLOSE,
-        shortLabel = "閉じる",
-        label = "ランチャーを閉じる",
-        subtitle = "メイン画面へ戻る",
-        action = LauncherAction.CloseLauncher,
-    ),
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassLauncherScreen(
     viewModel: StudyViewModel,
     isGlassConnected: Boolean,
-    isVoiceMode: Boolean,
-    onAction: (LauncherAction) -> Unit,
+    onRequestAudioPermission: () -> Unit,
+    onStartStudy: (deckId: String) -> Unit,
     onBack: () -> Unit,
 ) {
+    val state by viewModel.uiState.collectAsState()
     val scope = rememberCoroutineScope()
     val imuFlow = remember { MutableStateFlow<CommandManager.ImuData?>(null) }
 
-    val targetBitmaps = remember {
-        aimTargets.map { target ->
+    var stage by remember { mutableStateOf(LauncherStage.SELECT_DECK) }
+    var pageIndex by remember { mutableIntStateOf(0) }
+    var pickedDeckId by remember { mutableStateOf(state.selectedDeckId) }
+
+    var aimX by remember { mutableFloatStateOf(CENTER_AIM_X) }
+    var aimY by remember { mutableFloatStateOf(CENTER_AIM_Y) }
+    var lockedIndex by remember { mutableIntStateOf(-1) }
+    var latchedKey by remember { mutableStateOf<String?>(null) }
+    var dwellElapsedMs by remember { mutableLongStateOf(0L) }
+    var recenterRequested by remember { mutableStateOf(false) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+    var startedStudy by remember { mutableStateOf(false) }
+
+    val decks = state.decks
+    val totalPages = ((decks.size + DECKS_PER_PAGE - 1) / DECKS_PER_PAGE).coerceAtLeast(1)
+    val safePage = pageIndex.coerceIn(0, totalPages - 1)
+    val pickedDeck: StudyDeck? = decks.firstOrNull { it.id == pickedDeckId } ?: decks.firstOrNull()
+
+    // 現在のステージ・ページ・設定に応じたターゲット一覧を動的構築
+    val targets: List<LauncherTarget> = remember(
+        stage,
+        safePage,
+        decks,
+        pickedDeckId,
+        state.audioEnabled,
+        state.mode,
+        state.timerSeconds,
+    ) {
+        when (stage) {
+            LauncherStage.SELECT_DECK -> buildDeckPageTargets(decks, safePage, totalPages)
+            LauncherStage.CONFIGURE_STUDY -> buildConfigTargets(
+                audioEnabled = state.audioEnabled,
+                isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
+                timerSeconds = state.timerSeconds,
+            )
+        }
+    }
+
+    // アイコン画像をキャッシュ生成（設定トグル時に該当アイコンだけすぐ再描画）
+    val targetBitmaps: List<Pair<LauncherIconBitmap, LauncherIconBitmap>> = remember(targets) {
+        targets.map { target ->
             LauncherIconRenderer.render(target.iconType, target.shortLabel, focused = false, size = TARGET_SIZE) to
                 LauncherIconRenderer.render(target.iconType, target.shortLabel, focused = true, size = TARGET_SIZE)
         }
     }
 
-    var aimX by remember { mutableFloatStateOf(CENTER_AIM_X) }
-    var aimY by remember { mutableFloatStateOf(CENTER_AIM_Y) }
-    var lockedIndex by remember { mutableIntStateOf(-1) } // -1 = ロックなし（中央空きエリア等）
-    var dwellTargetSeconds by remember { mutableIntStateOf(3) }
-    var dwellElapsedMs by remember { mutableLongStateOf(0L) }
-    var recenterRequested by remember { mutableStateOf(false) }
-    var statusNotice by remember { mutableStateOf<String?>(null) }
-    var triggered by remember { mutableStateOf(false) }
+    val targetsRef = remember { MutableStateFlow(targets) }
+    val bitmapsRef = remember { MutableStateFlow(targetBitmaps) }
+    targetsRef.value = targets
+    bitmapsRef.value = targetBitmaps
 
-    fun triggerSelection(index: Int) {
-        if (triggered) return
-        val target = aimTargets.getOrNull(index) ?: return
-        triggered = true
-        viewModel.closeCanvas()
-        onAction(target.action)
+    // 画面構成が変わったときにグラスキャンバスを再描画するキー
+    val screenVersionKey = remember(stage, safePage, state.audioEnabled, state.mode, state.timerSeconds) {
+        "$stage|$safePage|${state.audioEnabled}|${state.mode}|${state.timerSeconds}"
+    }
+
+    fun executeTargetAction(target: LauncherTarget) {
+        if (startedStudy) return
+        when (val action = target.action) {
+            is TargetAction.PickDeck -> {
+                pickedDeckId = action.deckId
+                viewModel.selectDeck(action.deckId)
+                stage = LauncherStage.CONFIGURE_STUDY
+                lockedIndex = -1
+                latchedKey = null
+                dwellElapsedMs = 0L
+                statusNotice = "${target.label} を選択 → 設定へ"
+            }
+
+            TargetAction.PrevPage -> {
+                pageIndex = (safePage - 1).coerceAtLeast(0)
+                latchedKey = target.key
+                dwellElapsedMs = 0L
+                statusNotice = "前のページへ移動"
+            }
+
+            TargetAction.NextPage -> {
+                pageIndex = (safePage + 1).coerceAtMost(totalPages - 1)
+                latchedKey = target.key
+                dwellElapsedMs = 0L
+                statusNotice = "次のページへ移動"
+            }
+
+            TargetAction.ToggleAudio -> {
+                val next = !state.audioEnabled
+                viewModel.setAudioEnabled(next)
+                latchedKey = target.key
+                dwellElapsedMs = 0L
+                statusNotice = if (next) "読み上げを ON にしました" else "読み上げを OFF にしました"
+            }
+
+            TargetAction.ToggleMic -> {
+                val nextMode = if (state.mode == StudyMode.VOICE_ANSWER) {
+                    StudyMode.AUTO_TIMER
+                } else {
+                    onRequestAudioPermission()
+                    StudyMode.VOICE_ANSWER
+                }
+                viewModel.selectMode(nextMode)
+                latchedKey = target.key
+                dwellElapsedMs = 0L
+                statusNotice = if (nextMode == StudyMode.VOICE_ANSWER) "マイク音声回答 ON" else "マイク OFF（タイマー）"
+            }
+
+            TargetAction.CycleTimer -> {
+                val idx = TIMER_OPTIONS.indexOf(state.timerSeconds)
+                val nextSec = TIMER_OPTIONS[(idx + 1) % TIMER_OPTIONS.size]
+                viewModel.selectTimerSeconds(nextSec)
+                latchedKey = target.key
+                dwellElapsedMs = 0L
+                statusNotice = "解答時間を ${nextSec}秒 に変更"
+            }
+
+            TargetAction.BackToDecks -> {
+                stage = LauncherStage.SELECT_DECK
+                lockedIndex = -1
+                latchedKey = null
+                dwellElapsedMs = 0L
+                statusNotice = "科目選択へ戻りました"
+            }
+
+            TargetAction.StartStudy -> {
+                val deckId = pickedDeck?.id ?: return
+                startedStudy = true
+                if (state.mode == StudyMode.VOICE_ANSWER) {
+                    onRequestAudioPermission()
+                }
+                viewModel.closeCanvas()
+                onStartStudy(deckId)
+            }
+        }
     }
 
     DisposableEffect(viewModel) {
@@ -219,11 +297,17 @@ fun GlassLauncherScreen(
         val gestureJob = scope.launch {
             viewModel.gestureEvents.collect { gesture ->
                 when (gesture) {
-                    GestureType.SINGLE_TAP -> if (lockedIndex >= 0) triggerSelection(lockedIndex)
+                    GestureType.SINGLE_TAP -> {
+                        val currentTargets = targetsRef.value
+                        val t = currentTargets.getOrNull(lockedIndex)
+                        if (t != null) executeTargetAction(t)
+                    }
+
                     GestureType.HOLD -> {
                         recenterRequested = true
                         statusNotice = "長押し: 照準を正面リセット"
                     }
+
                     GestureType.DOUBLE_TAP -> Unit
                 }
             }
@@ -231,63 +315,96 @@ fun GlassLauncherScreen(
         onDispose {
             imuJob.cancel()
             gestureJob.cancel()
-            if (!triggered) {
+            if (!startedStudy) {
                 viewModel.closeCanvas()
             }
         }
     }
 
-    LaunchedEffect(isGlassConnected) {
-        if (!isGlassConnected) return@LaunchedEffect
+    // 正面基準（ページ切替・設定画面遷移をまたいで維持し、長押し時だけリセット）
+    val centerImuRef = remember { MutableStateFlow<CommandManager.ImuData?>(null) }
 
-        var center = imuFlow.value
+    // ステージ・ページ・設定が変わるたびにグラスキャンバスを綺麗に再描画
+    LaunchedEffect(isGlassConnected, screenVersionKey) {
+        if (!isGlassConnected || startedStudy) return@LaunchedEffect
+
+        val curTargets = targetsRef.value
+        val curBitmaps = bitmapsRef.value
+
+        var center = centerImuRef.value ?: imuFlow.value
         var waitCount = 0
-        while (center == null && waitCount < 20 && isActive) {
-            delay(50L)
+        while (center == null && waitCount < 15 && isActive) {
+            delay(40L)
             center = imuFlow.value
             waitCount++
         }
+        if (centerImuRef.value == null && center != null) {
+            centerImuRef.value = center
+        }
 
-        aimX = CENTER_AIM_X
-        aimY = CENTER_AIM_Y
-        lockedIndex = -1
+        val initialLocked = findLockedTargetIndex(curTargets, aimX, aimY, -1)
+        lockedIndex = initialLocked
         dwellElapsedMs = 0L
 
-        var lastSentReticleX = aimX.roundToInt()
-        var lastSentReticleY = aimY.roundToInt()
-        var lastSentStep = -1
-
-        // 初期描画: HUD テキスト + 中央クロスヘア + 5 ターゲット画像
         viewModel.sendCanvas(
             listOf(
-                hudElement(target = null, elapsedMs = 0L, targetMs = dwellTargetSeconds * 1000L, isVoiceMode = isVoiceMode),
+                buildHudElement(
+                    stage = stage,
+                    pageNumber = safePage + 1,
+                    totalPages = totalPages,
+                    pickedDeck = pickedDeck,
+                    audioEnabled = state.audioEnabled,
+                    isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
+                    timerSeconds = state.timerSeconds,
+                    target = curTargets.getOrNull(initialLocked),
+                    elapsedMs = 0L,
+                    isLatched = curTargets.getOrNull(initialLocked)?.key == latchedKey,
+                ),
                 reticleElement(aimX, aimY),
             ),
         )
-        aimTargets.forEachIndexed { idx, target ->
+        curTargets.forEachIndexed { idx, target ->
+            val bmp = if (idx == initialLocked) curBitmaps[idx].second else curBitmaps[idx].first
             viewModel.sendCanvasImage(
                 id = target.imageId,
                 x = target.left,
                 y = target.top,
                 width = TARGET_SIZE,
                 height = TARGET_SIZE,
-                grayscale = targetBitmaps[idx].first.pixels,
+                grayscale = bmp.pixels,
             )
         }
+    }
 
-        while (isActive && !triggered) {
+    // 連続 IMU 照準ループ＆2〜2.5秒ロックオン決定
+    LaunchedEffect(isGlassConnected) {
+        if (!isGlassConnected) return@LaunchedEffect
+
+        var lastSentReticleX = aimX.roundToInt()
+        var lastSentReticleY = aimY.roundToInt()
+        var lastSentStep = -1
+
+        while (isActive && !startedStudy) {
             delay(POLL_MS)
             val data = imuFlow.value
+            var center = centerImuRef.value
             if (center == null && data != null) {
                 center = data
+                centerImuRef.value = data
             }
 
-            // 長押し or スマホボタンによる即時照準リセット
+            val curTargets = targetsRef.value
+            val curBitmaps = bitmapsRef.value
+
             if (recenterRequested) {
                 recenterRequested = false
-                if (data != null) center = data
+                if (data != null) {
+                    center = data
+                    centerImuRef.value = data
+                }
                 val prevLocked = lockedIndex
                 lockedIndex = -1
+                latchedKey = null
                 aimX = CENTER_AIM_X
                 aimY = CENTER_AIM_Y
                 dwellElapsedMs = 0L
@@ -295,15 +412,15 @@ fun GlassLauncherScreen(
                 lastSentReticleX = aimX.roundToInt()
                 lastSentReticleY = aimY.roundToInt()
 
-                if (prevLocked >= 0) {
-                    val prevTarget = aimTargets[prevLocked]
+                if (prevLocked in curTargets.indices) {
+                    val prevTarget = curTargets[prevLocked]
                     viewModel.sendCanvasImage(
                         id = prevTarget.imageId,
                         x = prevTarget.left,
                         y = prevTarget.top,
                         width = TARGET_SIZE,
                         height = TARGET_SIZE,
-                        grayscale = targetBitmaps[prevLocked].first.pixels,
+                        grayscale = curBitmaps[prevLocked].first.pixels,
                     )
                 }
                 viewModel.sendCanvasElements(
@@ -316,16 +433,21 @@ fun GlassLauncherScreen(
             }
 
             if (data != null && center != null) {
-                // Yaw(左右) と Pitch(上下: 上向きが負) をそのまま 2D 照準座標へマッピング（端はクランプ）
                 val yawDelta = ImuGestureDetector.normalizeDeltaDegrees(data.yawDegrees - center.yawDegrees)
                 val pitchDelta = data.pitchDegrees - center.pitchDegrees
 
-                val nextX = (CENTER_AIM_X - (yawDelta / YAW_RANGE_DEG) * 190f).coerceIn(AIM_MIN_X, AIM_MAX_X)
+                val nextX = (CENTER_AIM_X - (yawDelta / YAW_RANGE_DEG) * 205f).coerceIn(AIM_MIN_X, AIM_MAX_X)
                 val nextY = (CENTER_AIM_Y + (pitchDelta / PITCH_RANGE_DEG) * 110f).coerceIn(AIM_MIN_Y, AIM_MAX_Y)
                 aimX = nextX
                 aimY = nextY
 
-                val nextLocked = findLockedTargetIndex(nextX, nextY, lockedIndex)
+                val nextLocked = findLockedTargetIndex(curTargets, nextX, nextY, lockedIndex)
+                val nextTarget = curTargets.getOrNull(nextLocked)
+
+                // 照準を別の場所へ外したらラッチ解除（連続トグル防止をリセット）
+                if (latchedKey != null && nextTarget?.key != latchedKey) {
+                    latchedKey = null
+                }
 
                 if (nextLocked != lockedIndex) {
                     val prev = lockedIndex
@@ -334,26 +456,26 @@ fun GlassLauncherScreen(
                     lastSentStep = 0
                     statusNotice = null
 
-                    if (prev >= 0) {
-                        val prevTarget = aimTargets[prev]
+                    if (prev in curTargets.indices) {
+                        val prevTarget = curTargets[prev]
                         viewModel.sendCanvasImage(
                             id = prevTarget.imageId,
                             x = prevTarget.left,
                             y = prevTarget.top,
                             width = TARGET_SIZE,
                             height = TARGET_SIZE,
-                            grayscale = targetBitmaps[prev].first.pixels,
+                            grayscale = curBitmaps[prev].first.pixels,
                         )
                     }
-                    if (nextLocked >= 0) {
-                        val newTarget = aimTargets[nextLocked]
+                    if (nextLocked in curTargets.indices) {
+                        val newTarget = curTargets[nextLocked]
                         viewModel.sendCanvasImage(
                             id = newTarget.imageId,
                             x = newTarget.left,
                             y = newTarget.top,
                             width = TARGET_SIZE,
                             height = TARGET_SIZE,
-                            grayscale = targetBitmaps[nextLocked].second.pixels,
+                            grayscale = curBitmaps[nextLocked].second.pixels,
                         )
                     }
 
@@ -361,11 +483,17 @@ fun GlassLauncherScreen(
                     lastSentReticleY = nextY.roundToInt()
                     viewModel.sendCanvasElements(
                         listOf(
-                            hudElement(
-                                target = aimTargets.getOrNull(nextLocked),
+                            buildHudElement(
+                                stage = stage,
+                                pageNumber = safePage + 1,
+                                totalPages = totalPages,
+                                pickedDeck = pickedDeck,
+                                audioEnabled = state.audioEnabled,
+                                isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
+                                timerSeconds = state.timerSeconds,
+                                target = nextTarget,
                                 elapsedMs = 0L,
-                                targetMs = dwellTargetSeconds * 1000L,
-                                isVoiceMode = isVoiceMode,
+                                isLatched = nextTarget?.key == latchedKey,
                             ),
                             reticleElement(nextX, nextY),
                         ),
@@ -385,21 +513,34 @@ fun GlassLauncherScreen(
                 }
             }
 
-            // ロックオン中のみ 3 秒カウント進行
-            val targetMs = dwellTargetSeconds * 1000L
-            val activeTarget = aimTargets.getOrNull(lockedIndex)
-            if (activeTarget != null) {
+            // ロックオン中の注視カウント進行（ラッチ済みターゲットは一度外すまで再発火しない）
+            val activeTarget = curTargets.getOrNull(lockedIndex)
+            if (activeTarget != null && activeTarget.key != latchedKey) {
+                val targetMs = activeTarget.dwellMs
                 dwellElapsedMs = (dwellElapsedMs + POLL_MS).coerceAtMost(targetMs)
                 val step = ((dwellElapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
                 if (step != lastSentStep) {
                     lastSentStep = step
                     viewModel.sendCanvasElements(
-                        listOf(hudElement(activeTarget, dwellElapsedMs, targetMs, isVoiceMode)),
+                        listOf(
+                            buildHudElement(
+                                stage = stage,
+                                pageNumber = safePage + 1,
+                                totalPages = totalPages,
+                                pickedDeck = pickedDeck,
+                                audioEnabled = state.audioEnabled,
+                                isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
+                                timerSeconds = state.timerSeconds,
+                                target = activeTarget,
+                                elapsedMs = dwellElapsedMs,
+                                isLatched = false,
+                            ),
+                        ),
                     )
                 }
                 if (dwellElapsedMs >= targetMs) {
-                    triggerSelection(lockedIndex)
-                    return@LaunchedEffect
+                    executeTargetAction(activeTarget)
+                    lastSentStep = -1
                 }
             } else if (dwellElapsedMs != 0L) {
                 dwellElapsedMs = 0L
@@ -408,22 +549,38 @@ fun GlassLauncherScreen(
         }
     }
 
-    val currentTarget = aimTargets.getOrNull(lockedIndex)
-    val progress = (dwellElapsedMs.toFloat() / (dwellTargetSeconds * 1000f)).coerceIn(0f, 1f)
+    val currentTarget = targets.getOrNull(lockedIndex)
+    val currentDwellLimit = currentTarget?.dwellMs ?: DECK_DWELL_MS
+    val progress = (dwellElapsedMs.toFloat() / currentDwellLimit.toFloat()).coerceIn(0f, 1f)
     val neonGreen = Color(0xFF69F0AE)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("FPS 照準ランチャー (${dwellTargetSeconds}秒決定)") },
+                title = {
+                    Text(
+                        text = if (stage == LauncherStage.SELECT_DECK) {
+                            "科目ランチャー (PAGE ${safePage + 1}/$totalPages)"
+                        } else {
+                            "学習設定: ${pickedDeck?.title?.take(10).orEmpty()}"
+                        },
+                    )
+                },
                 actions = {
                     TextButton(
                         onClick = {
-                            viewModel.closeCanvas()
-                            onBack()
+                            if (stage == LauncherStage.CONFIGURE_STUDY) {
+                                stage = LauncherStage.SELECT_DECK
+                                lockedIndex = -1
+                                latchedKey = null
+                                dwellElapsedMs = 0L
+                            } else {
+                                viewModel.closeCanvas()
+                                onBack()
+                            }
                         },
                     ) {
-                        Text("戻る")
+                        Text(if (stage == LauncherStage.CONFIGURE_STUDY) "科目へ" else "閉じる")
                     }
                 },
             )
@@ -438,37 +595,24 @@ fun GlassLauncherScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (isGlassConnected) {
-                    "首を上下左右に動かして照準 [+] をターゲットに合わせ、${dwellTargetSeconds} 秒ロックオンすると決定します（右つる長押し: 照準リセット）。"
+                text = if (stage == LauncherStage.SELECT_DECK) {
+                    "首を動かして照準 [+] で科目を選択（左右の < > に 2 秒合わせるとページ移動 / 長押し: 照準リセット）。"
                 } else {
-                    "未接続：プレビュー上のターゲットをタップして確認できます（SABERA 接続中は首の動きで照準が動きます）。"
+                    "読み上げ・マイク・解答時間を 2 秒合わせで切替し、右下の ▶ 開始 で学習スタート！"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isGlassConnected) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("ロックオン秒数:", style = MaterialTheme.typography.labelLarge)
-                listOf(2, 3, 4).forEach { sec ->
-                    FilterChip(
-                        selected = dwellTargetSeconds == sec,
-                        onClick = {
-                            dwellTargetSeconds = sec
-                            dwellElapsedMs = 0L
-                        },
-                        label = { Text("${sec}秒") },
-                    )
-                }
-            }
+            // 現在の学習設定サマリー
+            Text(
+                text = "現在設定: 読上=${if (state.audioEnabled) "ON" else "OFF"} / マイク=${if (state.mode == StudyMode.VOICE_ANSWER) "ON" else "OFF"} / 解答時間=${state.timerSeconds}秒",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
 
-            // グラス 2D 空間のリアルタイム FPS 照準プレビュー
+            // 2D FPS 照準プレビュー（スマホ上でもタップで即操作可）
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -479,8 +623,7 @@ fun GlassLauncherScreen(
                 val scaleX = constraints.maxWidth / CANVAS_WIDTH
                 val scaleY = constraints.maxHeight / CANVAS_HEIGHT
 
-                // 5 つのターゲット配置
-                aimTargets.forEachIndexed { idx, target ->
+                targets.forEachIndexed { idx, target ->
                     val bmp = if (idx == lockedIndex) targetBitmaps[idx].second else targetBitmaps[idx].first
                     val sizeDp = (TARGET_SIZE * (maxWidth.value / CANVAS_WIDTH)).dp
                     Image(
@@ -498,7 +641,7 @@ fun GlassLauncherScreen(
                                 aimX = target.centerX
                                 aimY = target.centerY
                                 lockedIndex = idx
-                                dwellElapsedMs = 0L
+                                executeTargetAction(target)
                             },
                     )
                 }
@@ -521,12 +664,13 @@ fun GlassLauncherScreen(
                     )
                 }
 
-                // 下部 HUD テキストプレビュー
                 Text(
                     text = if (currentTarget != null) {
                         "LOCK: ${currentTarget.label}"
+                    } else if (stage == LauncherStage.SELECT_DECK) {
+                        "PAGE ${safePage + 1}/$totalPages  |  的に [+] を合わせる"
                     } else {
-                        "AIM: ターゲットに照準を合わせる"
+                        "${pickedDeck?.title.orEmpty()}  |  設定して ▶開始"
                     },
                     color = neonGreen,
                     fontFamily = FontFamily.Monospace,
@@ -541,16 +685,22 @@ fun GlassLauncherScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = currentTarget?.let { "LOCK ON: ${it.label}" } ?: "照準をターゲットに合わせてください",
+                    text = currentTarget?.label ?: if (stage == LauncherStage.SELECT_DECK) {
+                        "科目を選択してください（全${decks.size}科目）"
+                    } else {
+                        "設定を調整して「開始」を狙ってください"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = if (currentTarget != null) {
-                        val remainSec = ((dwellTargetSeconds * 1000L - dwellElapsedMs).coerceAtLeast(0L)) / 1000f
-                        String.format(Locale.US, "%s  |  決定まで %.1f 秒", currentTarget.subtitle, remainSec)
+                    text = if (currentTarget != null && currentTarget.key != latchedKey) {
+                        val remainSec = ((currentTarget.dwellMs - dwellElapsedMs).coerceAtLeast(0L)) / 1000f
+                        String.format(Locale.US, "%s  |  あと %.1f 秒", currentTarget.subtitle, remainSec)
+                    } else if (currentTarget != null) {
+                        "切替済み（照準を一度外すと再切替できます）"
                     } else {
-                        "右つる長押し（または下のボタン）で照準を中央へリセット"
+                        "スマホのアイコンをタップして即決定もできます"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     fontFamily = FontFamily.Monospace,
@@ -568,7 +718,7 @@ fun GlassLauncherScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Button(
-                    onClick = { triggerSelection(lockedIndex) },
+                    onClick = { currentTarget?.let { executeTargetAction(it) } },
                     enabled = currentTarget != null,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -601,7 +751,7 @@ fun GlassLauncherScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("メイン画面へ戻る")
+                Text("コントローラ画面へ")
             }
 
             Spacer(Modifier.height(16.dp))
@@ -609,17 +759,148 @@ fun GlassLauncherScreen(
     }
 }
 
-private fun findLockedTargetIndex(x: Float, y: Float, currentLocked: Int): Int {
-    // エイムアシスト: 現在ロック中のターゲットは少し広い半径まで維持する
-    if (currentLocked in aimTargets.indices) {
-        val current = aimTargets[currentLocked]
+private fun buildDeckPageTargets(
+    decks: List<StudyDeck>,
+    pageIndex: Int,
+    totalPages: Int,
+): List<LauncherTarget> {
+    val result = mutableListOf<LauncherTarget>()
+    val start = pageIndex * DECKS_PER_PAGE
+    val pageDecks = decks.drop(start).take(DECKS_PER_PAGE)
+    val topXs = listOf(112f, 288f, 464f)
+
+    pageDecks.forEachIndexed { idx, deck ->
+        result += LauncherTarget(
+            key = "deck_${deck.id}",
+            imageId = idx,
+            centerX = topXs[idx],
+            centerY = 58f,
+            iconType = LauncherIconRenderer.iconTypeForDeck(deck.id),
+            shortLabel = LauncherIconRenderer.shortLabelForDeck(deck.id, deck.title),
+            label = deck.title,
+            subtitle = deck.description,
+            dwellMs = DECK_DWELL_MS,
+            action = TargetAction.PickDeck(deck.id),
+        )
+    }
+
+    // 左端: 前のページ (<)
+    if (pageIndex > 0) {
+        result += LauncherTarget(
+            key = "page_prev",
+            imageId = 3,
+            centerX = 88f,
+            centerY = 160f,
+            iconType = LauncherIconType.PREV_PAGE,
+            shortLabel = "前へ",
+            label = "前のページ (${pageIndex}/$totalPages)",
+            subtitle = "2秒合わせで移動",
+            dwellMs = PAGE_DWELL_MS,
+            action = TargetAction.PrevPage,
+        )
+    }
+
+    // 右端: 次のページ (>)
+    if (pageIndex < totalPages - 1) {
+        result += LauncherTarget(
+            key = "page_next",
+            imageId = 4,
+            centerX = 488f,
+            centerY = 160f,
+            iconType = LauncherIconType.NEXT_PAGE,
+            shortLabel = "次へ",
+            label = "次のページ (${pageIndex + 2}/$totalPages)",
+            subtitle = "2秒合わせで移動",
+            dwellMs = PAGE_DWELL_MS,
+            action = TargetAction.NextPage,
+        )
+    }
+
+    return result
+}
+
+private fun buildConfigTargets(
+    audioEnabled: Boolean,
+    isVoiceMode: Boolean,
+    timerSeconds: Int,
+): List<LauncherTarget> = listOf(
+    LauncherTarget(
+        key = "cfg_audio",
+        imageId = 0,
+        centerX = 112f,
+        centerY = 58f,
+        iconType = if (audioEnabled) LauncherIconType.SPEAKER_ON else LauncherIconType.SPEAKER_OFF,
+        shortLabel = if (audioEnabled) "読上ON" else "読上OFF",
+        label = if (audioEnabled) "読み上げ: ON → OFF" else "読み上げ: OFF → ON",
+        subtitle = "スマホ/イヤホン読み上げ切替",
+        dwellMs = CONFIG_DWELL_MS,
+        action = TargetAction.ToggleAudio,
+    ),
+    LauncherTarget(
+        key = "cfg_mic",
+        imageId = 1,
+        centerX = 288f,
+        centerY = 58f,
+        iconType = if (isVoiceMode) LauncherIconType.MIC_ON else LauncherIconType.MIC_OFF,
+        shortLabel = if (isVoiceMode) "マイクON" else "マイクOFF",
+        label = if (isVoiceMode) "マイク回答: ON → OFF" else "マイク回答: OFF → ON",
+        subtitle = "声で答えるモードを切替",
+        dwellMs = CONFIG_DWELL_MS,
+        action = TargetAction.ToggleMic,
+    ),
+    LauncherTarget(
+        key = "cfg_timer",
+        imageId = 2,
+        centerX = 464f,
+        centerY = 58f,
+        iconType = LauncherIconType.TIMER,
+        shortLabel = "${timerSeconds}秒",
+        label = "解答時間: 現在 ${timerSeconds}秒",
+        subtitle = "1秒 / 3秒 / 5秒 / 8秒 を切替",
+        dwellMs = CONFIG_DWELL_MS,
+        action = TargetAction.CycleTimer,
+    ),
+    LauncherTarget(
+        key = "cfg_back",
+        imageId = 3,
+        centerX = 112f,
+        centerY = 160f,
+        iconType = LauncherIconType.BACK_ARROW,
+        shortLabel = "科目へ",
+        label = "科目選択へ戻る",
+        subtitle = "別の科目を選び直す",
+        dwellMs = CONFIG_DWELL_MS,
+        action = TargetAction.BackToDecks,
+    ),
+    LauncherTarget(
+        key = "cfg_start",
+        imageId = 4,
+        centerX = 464f,
+        centerY = 160f,
+        iconType = LauncherIconType.START_PLAY,
+        shortLabel = "開始",
+        label = "この設定で学習スタート！",
+        subtitle = "2秒合わせで開始",
+        dwellMs = CONFIG_DWELL_MS,
+        action = TargetAction.StartStudy,
+    ),
+)
+
+private fun findLockedTargetIndex(
+    targets: List<LauncherTarget>,
+    x: Float,
+    y: Float,
+    currentLocked: Int,
+): Int {
+    if (currentLocked in targets.indices) {
+        val current = targets[currentLocked]
         if (hypot(x - current.centerX, y - current.centerY) <= LOCK_KEEP_RADIUS_PX) {
             return currentLocked
         }
     }
     var bestIdx = -1
     var bestDist = LOCK_ENTER_RADIUS_PX
-    aimTargets.forEachIndexed { idx, target ->
+    targets.forEachIndexed { idx, target ->
         val dist = hypot(x - target.centerX, y - target.centerY)
         if (dist <= bestDist) {
             bestDist = dist
@@ -642,22 +923,43 @@ private fun reticleElement(aimX: Float, aimY: Float): CommandManager.CanvasEleme
     )
 }
 
-private fun hudElement(
-    target: AimTarget?,
-    elapsedMs: Long,
-    targetMs: Long,
+private fun buildHudElement(
+    stage: LauncherStage,
+    pageNumber: Int,
+    totalPages: Int,
+    pickedDeck: StudyDeck?,
+    audioEnabled: Boolean,
     isVoiceMode: Boolean,
+    timerSeconds: Int,
+    target: LauncherTarget?,
+    elapsedMs: Long,
+    isLatched: Boolean,
 ): CommandManager.CanvasElement {
-    val micTag = if (isVoiceMode) "[音声モード]" else "[MIC OFF]"
-    val text = if (target == null) {
-        "AIM: 的に照準を合わせる $micTag\n(長押し: 照準リセット)"
-    } else {
-        val filled = ((elapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
-        val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
-        val remainSec = ceil((targetMs - elapsedMs).coerceAtLeast(0L) / 1000.0).toInt()
-        val line2 = if (remainSec <= 0) "LOCK COMPLETE!" else "[$bar] あと${remainSec}秒 $micTag"
-        "LOCK: ${target.label}\n$line2"
+    val text = when {
+        target != null && isLatched -> {
+            "${target.label}\n切替完了！（照準を外して次へ）"
+        }
+
+        target != null -> {
+            val filled = ((elapsedMs * PROGRESS_STEPS) / target.dwellMs).toInt().coerceIn(0, PROGRESS_STEPS)
+            val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
+            val remainSec = ceil((target.dwellMs - elapsedMs).coerceAtLeast(0L) / 1000.0).toInt()
+            val line2 = if (remainSec <= 0) "決定！" else "[$bar] あと${remainSec}秒"
+            "${target.label}\n$line2"
+        }
+
+        stage == LauncherStage.SELECT_DECK -> {
+            "科目を選択 (PAGE $pageNumber/$totalPages)\n左右の < > で移動 / 長押し:正面"
+        }
+
+        else -> {
+            val a = if (audioEnabled) "ON" else "OFF"
+            val m = if (isVoiceMode) "ON" else "OFF"
+            val title = pickedDeck?.title?.take(12).orEmpty()
+            "$title | 読:$a ﾏｲｸ:$m ${timerSeconds}s\n設定して右下の「開始」へ"
+        }
     }
+
     return CommandManager.CanvasElement(
         id = 0,
         x = HUD_TEXT_X,
