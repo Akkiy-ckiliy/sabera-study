@@ -9,11 +9,11 @@ object DeckRepository {
             description = "音声回答デモ向け・すぐ答えられる（6問）",
             cards = listOf(
                 FlashCard("em1", "日本の首都は？", "東京", listOf("東京", "とうきょう", "tokyo")),
-                FlashCard("em2", "リンゴを英語で言うと？", "アップル (apple)", listOf("アップル", "あっぷる", "apple")),
+                FlashCard("em2", "リンゴを英語で言うと？", "アップル (apple)", listOf("アップル", "あっぷる", "apple", "アポー")),
                 FlashCard("em3", "1 + 1 は？", "2", listOf("2", "に", "二", "ツー")),
                 FlashCard("em4", "太陽が昇る方角は？", "東", listOf("東", "ひがし")),
                 FlashCard("em5", "日本一高い山は？", "富士山", listOf("富士山", "ふじさん", "ふじ")),
-                FlashCard("em6", "犬を英語で言うと？", "ドッグ (dog)", listOf("ドッグ", "どっぐ", "dog")),
+                FlashCard("em6", "犬を英語で言うと？", "ドッグ (dog)", listOf("ドッグ", "どっぐ", "dog", "ドック", "どっく")),
             ),
         ),
         StudyDeck(

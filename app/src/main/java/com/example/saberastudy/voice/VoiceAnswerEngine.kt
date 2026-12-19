@@ -177,7 +177,13 @@ class VoiceAnswerEngine(
                 )
             }
 
-            val normalizedTargets = (card.acceptableAnswers + card.answer)
+            // 許容回答リストに加え、答えの「(...)」「（...）」「、」「/」分割パーツも自動で候補に含める
+            val splitFromAnswer = card.answer
+                .split(Regex("[()（）、,/／・]"))
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+
+            val normalizedTargets = (card.acceptableAnswers + card.answer + splitFromAnswer)
                 .map { normalize(it) }
                 .filter { it.isNotEmpty() }
                 .distinct()
@@ -206,10 +212,23 @@ class VoiceAnswerEngine(
 
         fun normalize(raw: String): String {
             val nfkc = Normalizer.normalize(raw, Normalizer.Form.NFKC)
-            return nfkc
+            val cleaned = nfkc
                 .lowercase(Locale.ROOT)
                 .replace(Regex("[\\s　、。,.!！?？・/／()（）\\[\\]「」『』\\-ー_→:]"), "")
                 .trim()
+            return katakanaToHiragana(cleaned)
+        }
+
+        private fun katakanaToHiragana(text: String): String {
+            val sb = StringBuilder(text.length)
+            for (ch in text) {
+                if (ch in '\u30A1'..'\u30F6') {
+                    sb.append((ch.code - 0x60).toChar())
+                } else {
+                    sb.append(ch)
+                }
+            }
+            return sb.toString()
         }
     }
 }
