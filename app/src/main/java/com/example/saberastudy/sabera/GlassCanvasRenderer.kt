@@ -174,9 +174,9 @@ object GlassCanvasRenderer {
         totalCount: Int,
         weakCount: Int,
     ) {
-        val weakLine = if (weakCount > 0) "苦手: ${weakCount}問 (スマホで復習)" else "全問クリア！"
+        val weakLine = if (weakCount > 0) "苦手: ${weakCount}問" else "全問クリア！"
         val topRaw = "[完了]  $totalCount/$totalCount\n覚えた: $knownCount / $totalCount\n$weakLine"
-        val bottomRaw = "タップ / 長押し: 戻る"
+        val bottomRaw = "4秒後に自動で戻ります\nタップ: 今すぐ戻る"
         val (top, bottom) = fitTwoRegions(topRaw, bottomRaw)
 
         commandManager.sendLayout(

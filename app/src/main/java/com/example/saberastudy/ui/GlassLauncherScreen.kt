@@ -110,12 +110,15 @@ private const val DECKS_PER_PAGE = 2
 private const val DECK_DWELL_MS = 2500L
 private const val PAGE_DWELL_MS = 2000L
 private const val CONFIG_DWELL_MS = 2000L
+private const val TIMER_OPEN_DWELL_MS = 900L
+private const val TIMER_PICK_DWELL_MS = 1500L
 
 private val TIMER_OPTIONS = listOf(1, 3, 5, 8)
 
 private enum class LauncherStage {
     SELECT_DECK,
     CONFIGURE_STUDY,
+    PICK_TIMER,
 }
 
 private sealed interface TargetAction {
@@ -125,7 +128,9 @@ private sealed interface TargetAction {
     data object CloseLauncher : TargetAction
     data object ToggleAudio : TargetAction
     data object ToggleMic : TargetAction
-    data object CycleTimer : TargetAction
+    data object OpenTimerPicker : TargetAction
+    data class SelectTimerSeconds(val seconds: Int) : TargetAction
+    data object BackToConfig : TargetAction
     data object BackToDecks : TargetAction
     data object StartStudy : TargetAction
 }
@@ -196,6 +201,7 @@ fun GlassLauncherScreen(
                 isVoiceMode = state.mode == StudyMode.VOICE_ANSWER,
                 timerSeconds = state.timerSeconds,
             )
+            LauncherStage.PICK_TIMER -> buildTimerPickerTargets(currentSeconds = state.timerSeconds)
         }
     }
 
@@ -279,13 +285,30 @@ fun GlassLauncherScreen(
                 statusNotice = if (nextMode == StudyMode.VOICE_ANSWER) "マイク音声回答 ON" else "マイク OFF（タイマー）"
             }
 
-            TargetAction.CycleTimer -> {
-                val idx = TIMER_OPTIONS.indexOf(latestUi.timerSeconds)
-                val nextSec = TIMER_OPTIONS[(idx + 1) % TIMER_OPTIONS.size]
-                viewModel.selectTimerSeconds(nextSec)
-                latchedKey = target.key
+            TargetAction.OpenTimerPicker -> {
+                stage = LauncherStage.PICK_TIMER
+                lockedIndex = -1
+                // 開いた直後に元の右上位置（戻るボタン）を誤爆しないようラッチ
+                latchedKey = "timer_back"
                 dwellElapsedMs = 0L
-                statusNotice = "解答時間を ${nextSec}秒 に変更"
+                statusNotice = "解答時間を 1 / 3 / 5 / 8 秒から選択してください"
+            }
+
+            is TargetAction.SelectTimerSeconds -> {
+                viewModel.selectTimerSeconds(action.seconds)
+                stage = LauncherStage.CONFIGURE_STUDY
+                lockedIndex = -1
+                latchedKey = "cfg_timer"
+                dwellElapsedMs = 0L
+                statusNotice = "解答時間を ${action.seconds}秒 に設定しました"
+            }
+
+            TargetAction.BackToConfig -> {
+                stage = LauncherStage.CONFIGURE_STUDY
+                lockedIndex = -1
+                latchedKey = "cfg_timer"
+                dwellElapsedMs = 0L
+                statusNotice = "学習設定へ戻りました"
             }
 
             TargetAction.BackToDecks -> {
@@ -588,10 +611,10 @@ fun GlassLauncherScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (stage == LauncherStage.SELECT_DECK) {
-                            "科目ランチャー (PAGE ${safePage + 1}/$totalPages)"
-                        } else {
-                            "学習設定: ${pickedDeck?.title?.take(10).orEmpty()}"
+                        text = when (stage) {
+                            LauncherStage.SELECT_DECK -> "科目ランチャー (PAGE ${safePage + 1}/$totalPages)"
+                            LauncherStage.CONFIGURE_STUDY -> "学習設定: ${pickedDeck?.title?.take(10).orEmpty()}"
+                            LauncherStage.PICK_TIMER -> "解答時間を選択（現在 ${state.timerSeconds}秒）"
                         },
                     )
                 },
@@ -606,18 +629,35 @@ fun GlassLauncherScreen(
                     }
                     TextButton(
                         onClick = {
-                            if (stage == LauncherStage.CONFIGURE_STUDY) {
-                                stage = LauncherStage.SELECT_DECK
-                                lockedIndex = -1
-                                latchedKey = null
-                                dwellElapsedMs = 0L
-                            } else {
-                                viewModel.closeCanvas()
-                                onBack()
+                            when (stage) {
+                                LauncherStage.PICK_TIMER -> {
+                                    stage = LauncherStage.CONFIGURE_STUDY
+                                    lockedIndex = -1
+                                    latchedKey = null
+                                    dwellElapsedMs = 0L
+                                }
+
+                                LauncherStage.CONFIGURE_STUDY -> {
+                                    stage = LauncherStage.SELECT_DECK
+                                    lockedIndex = -1
+                                    latchedKey = null
+                                    dwellElapsedMs = 0L
+                                }
+
+                                LauncherStage.SELECT_DECK -> {
+                                    viewModel.closeCanvas()
+                                    onBack()
+                                }
                             }
                         },
                     ) {
-                        Text(if (stage == LauncherStage.CONFIGURE_STUDY) "科目へ" else "閉じる")
+                        Text(
+                            when (stage) {
+                                LauncherStage.PICK_TIMER -> "設定へ"
+                                LauncherStage.CONFIGURE_STUDY -> "科目へ"
+                                LauncherStage.SELECT_DECK -> "閉じる"
+                            },
+                        )
                     }
                 },
             )
@@ -632,10 +672,13 @@ fun GlassLauncherScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (stage == LauncherStage.SELECT_DECK) {
-                    "首を動かして照準 [+] で科目を選択（左右の < > に 2 秒合わせるとページ移動 / 長押し: 照準リセット）。"
-                } else {
-                    "読み上げ・マイク・解答時間を 2 秒合わせで切替し、右下の ▶ 開始 で学習スタート！"
+                text = when (stage) {
+                    LauncherStage.SELECT_DECK ->
+                        "首を動かして照準 [+] で科目を選択（左右の < > に 2 秒合わせるとページ移動 / 長押し: 照準リセット）。"
+                    LauncherStage.CONFIGURE_STUDY ->
+                        "読み上げ・マイクを切替、タイマーに合わせると 1/3/5/8秒 の選択画面が開きます。右下の ▶ 開始 でスタート！"
+                    LauncherStage.PICK_TIMER ->
+                        "1秒・3秒・5秒・8秒 のいずれかに照準 [+] を 1.5 秒合わせて選択（タップでも即決定）。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -702,12 +745,11 @@ fun GlassLauncherScreen(
                 }
 
                 Text(
-                    text = if (currentTarget != null) {
-                        "LOCK: ${currentTarget.label}"
-                    } else if (stage == LauncherStage.SELECT_DECK) {
-                        "PAGE ${safePage + 1}/$totalPages  |  的に [+] を合わせる"
-                    } else {
-                        "${pickedDeck?.title.orEmpty()}  |  設定して ▶開始"
+                    text = when {
+                        currentTarget != null -> "LOCK: ${currentTarget.label}"
+                        stage == LauncherStage.SELECT_DECK -> "PAGE ${safePage + 1}/$totalPages  |  的に [+] を合わせる"
+                        stage == LauncherStage.PICK_TIMER -> "解答時間を選択: 1秒 / 3秒 / 5秒 / 8秒"
+                        else -> "${pickedDeck?.title.orEmpty()}  |  設定して ▶開始"
                     },
                     color = neonGreen,
                     fontFamily = FontFamily.Monospace,
@@ -722,10 +764,10 @@ fun GlassLauncherScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = currentTarget?.label ?: if (stage == LauncherStage.SELECT_DECK) {
-                        "科目を選択してください（全${decks.size}科目）"
-                    } else {
-                        "設定を調整して「開始」を狙ってください"
+                    text = currentTarget?.label ?: when (stage) {
+                        LauncherStage.SELECT_DECK -> "科目を選択してください（全${decks.size}科目）"
+                        LauncherStage.PICK_TIMER -> "1秒 / 3秒 / 5秒 / 8秒 から選んでください"
+                        LauncherStage.CONFIGURE_STUDY -> "設定を調整して「開始」を狙ってください"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -906,11 +948,11 @@ private fun buildConfigTargets(
         centerX = 464f,
         centerY = 58f,
         iconType = LauncherIconType.TIMER,
-        shortLabel = "${timerSeconds}秒",
-        label = "解答時間: 現在 ${timerSeconds}秒",
-        subtitle = "1秒 / 3秒 / 5秒 / 8秒 を切替",
-        dwellMs = CONFIG_DWELL_MS,
-        action = TargetAction.CycleTimer,
+        shortLabel = "${timerSeconds}秒▼",
+        label = "解答時間: 現在 ${timerSeconds}秒（選択を開く）",
+        subtitle = "1秒 / 3秒 / 5秒 / 8秒 の選択メニューを開く",
+        dwellMs = TIMER_OPEN_DWELL_MS,
+        action = TargetAction.OpenTimerPicker,
     ),
     LauncherTarget(
         key = "cfg_back",
@@ -937,6 +979,46 @@ private fun buildConfigTargets(
         action = TargetAction.StartStudy,
     ),
 )
+
+private fun buildTimerPickerTargets(currentSeconds: Int): List<LauncherTarget> {
+    val coords = listOf(
+        112f to 58f,   // 1秒（左上）
+        288f to 58f,   // 3秒（中上）
+        112f to 160f,  // 5秒（左下）
+        464f to 160f,  // 8秒（右下）
+    )
+    val result = mutableListOf<LauncherTarget>()
+    TIMER_OPTIONS.forEachIndexed { idx, sec ->
+        val (cx, cy) = coords[idx]
+        val isSelected = sec == currentSeconds
+        result += LauncherTarget(
+            key = "timer_$sec",
+            imageId = idx,
+            centerX = cx,
+            centerY = cy,
+            iconType = LauncherIconType.TIMER,
+            shortLabel = if (isSelected) "${sec}秒★" else "${sec}秒",
+            label = if (isSelected) "${sec}秒（現在選択中）" else "解答時間を ${sec}秒 にする",
+            subtitle = "1.5秒合わせで決定して設定へ戻る",
+            dwellMs = TIMER_PICK_DWELL_MS,
+            action = TargetAction.SelectTimerSeconds(sec),
+        )
+    }
+    // 元のタイマー位置（右上）を「戻る」にして開いた直後の誤爆を防止
+    result += LauncherTarget(
+        key = "timer_back",
+        imageId = 4,
+        centerX = 464f,
+        centerY = 58f,
+        iconType = LauncherIconType.BACK_ARROW,
+        shortLabel = "戻る",
+        label = "変更せず設定へ戻る",
+        subtitle = "学習設定画面に戻る",
+        dwellMs = TIMER_PICK_DWELL_MS,
+        action = TargetAction.BackToConfig,
+    )
+    return result
+}
 
 private fun findLockedTargetIndex(
     targets: List<LauncherTarget>,
@@ -1002,6 +1084,10 @@ private fun buildHudElement(
 
         stage == LauncherStage.SELECT_DECK -> {
             "科目を選択 (PAGE $pageNumber/$totalPages)\n左右の < > で移動 / 長押し:正面"
+        }
+
+        stage == LauncherStage.PICK_TIMER -> {
+            "解答時間を選択 (現在 ${timerSeconds}秒)\n1秒 / 3秒 / 5秒 / 8秒 に [+] を合わせる"
         }
 
         else -> {

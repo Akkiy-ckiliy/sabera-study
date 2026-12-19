@@ -81,6 +81,7 @@ class StudyViewModel(
     private var voiceAdvanceJob: Job? = null
     private var listenAdvanceJob: Job? = null
     private var safetyHideJob: Job? = null
+    private var finishedAutoReturnJob: Job? = null
     private var lastImuUiUpdateMs: Long = 0L
 
     init {
@@ -332,6 +333,7 @@ class StudyViewModel(
         voiceAdvanceJob?.cancel()
         listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
+        finishedAutoReturnJob?.cancel()
         voiceEngine.stopListening()
         audioEngine.stopSpeaking()
         imuDetector.reset()
@@ -411,6 +413,7 @@ class StudyViewModel(
         voiceAdvanceJob?.cancel()
         listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
+        finishedAutoReturnJob?.cancel()
         voiceEngine.stopListening()
         audioEngine.stopSpeaking()
         imuDetector.reset()
@@ -580,6 +583,14 @@ class StudyViewModel(
                         totalCount = cur.queue.size,
                         weakCount = nextWeakIds.size,
                     )
+                    // 完了画面を数秒表示したあと自動でホーム（またはランチャー）へ復帰する
+                    finishedAutoReturnJob?.cancel()
+                    finishedAutoReturnJob = scope.launch {
+                        delay(4000L)
+                        if (_uiState.value.phase == StudyPhase.FINISHED) {
+                            stopSessionFromGlass()
+                        }
+                    }
                 } else {
                     val duration = cur.timerSeconds
                     _uiState.update {
@@ -693,6 +704,7 @@ class StudyViewModel(
         voiceAdvanceJob?.cancel()
         listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
+        finishedAutoReturnJob?.cancel()
         voiceEngine.stopListening()
         audioEngine.stopSpeaking()
         imuDetector.reset()
@@ -721,6 +733,7 @@ class StudyViewModel(
         voiceAdvanceJob?.cancel()
         listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
+        finishedAutoReturnJob?.cancel()
         voiceEngine.stopListening()
         audioEngine.stopSpeaking()
         imuDetector.reset()
@@ -1156,6 +1169,7 @@ class StudyViewModel(
         voiceAdvanceJob?.cancel()
         listenAdvanceJob?.cancel()
         safetyHideJob?.cancel()
+        finishedAutoReturnJob?.cancel()
         voiceEngine.destroy()
         audioEngine.shutdown()
         gateway.shutdown()

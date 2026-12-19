@@ -386,6 +386,19 @@ class VoiceAnswerEngine(
     companion object {
         private const val TAG = "VoiceAnswerEngine"
 
+        private val SINGLE_DIGIT_ALIASES: Map<String, List<String>> = mapOf(
+            "0" to listOf("ぜろ", "れい", "zero"),
+            "1" to listOf("いち", "一", "one", "わん"),
+            "2" to listOf("に", "二", "two", "つー", "にい"),
+            "3" to listOf("さん", "三", "three"),
+            "4" to listOf("よん", "し", "四", "four"),
+            "5" to listOf("ご", "五", "five", "ごお"),
+            "6" to listOf("ろく", "六", "six"),
+            "7" to listOf("なな", "しち", "七", "seven"),
+            "8" to listOf("はち", "八", "eight"),
+            "9" to listOf("きゅう", "く", "九", "nine"),
+        )
+
         fun supportsExternalAudioSource(): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
@@ -408,18 +421,36 @@ class VoiceAnswerEngine(
                 .map { it.trim() }
                 .filter { it.length >= 2 }
 
-            val normalizedTargets = (card.acceptableAnswers + card.answer + splitFromAnswer)
+            val baseTargets = (card.acceptableAnswers + card.answer + splitFromAnswer)
                 .map { normalize(it) }
                 .filter { it.isNotEmpty() }
-                .distinct()
+
+            // 1文字の数字答え（2 等）にも読み（に/二/two）を自動展開
+            val expandedTargets = buildList {
+                addAll(baseTargets)
+                baseTargets.forEach { t ->
+                    SINGLE_DIGIT_ALIASES[t]?.let { addAll(it) }
+                }
+            }.distinct()
 
             for (candidate in candidates) {
                 val normCand = normalize(candidate)
                 if (normCand.isEmpty()) continue
                 val looseCand = foldJapaneseLongVowels(normCand)
-                val matched = normalizedTargets.any { target ->
+                // 「2です」「答えは2」等の短い発話にも対応
+                val strippedCand = normCand
+                    .removePrefix("こたえは")
+                    .removePrefix("答えは")
+                    .removeSuffix("です")
+                    .removeSuffix("だよ")
+                    .removeSuffix("つ")
+                    .removeSuffix("番")
+                    .removeSuffix("ばん")
+                val matched = expandedTargets.any { target ->
                     val looseTarget = foldJapaneseLongVowels(target)
                     normCand == target ||
+                        strippedCand == target ||
+                        (target.length == 1 && normCand.length <= 4 && normCand.contains(target)) ||
                         (target.length >= 2 && normCand.contains(target)) ||
                         (normCand.length >= 2 && target.contains(normCand)) ||
                         (looseTarget.length >= 3 && (looseCand == looseTarget || looseCand.contains(looseTarget)))
