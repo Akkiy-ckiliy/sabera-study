@@ -78,13 +78,10 @@ fun StudyScreen(
         GlassLauncherScreen(
             viewModel = viewModel,
             isGlassConnected = state.isGlassConnected,
-            weakCount = state.weakCardIds.size,
             onAction = { action ->
                 showGlassLauncher = false
                 when (action) {
                     is LauncherAction.StartDeck -> viewModel.startDeckById(action.deckId, fromLauncher = true)
-                    LauncherAction.StartRandomMix -> viewModel.startRandomMixDeck(fromLauncher = true)
-                    LauncherAction.StartWeakReview -> viewModel.startWeakReview(fromLauncher = true)
                     LauncherAction.CloseLauncher -> Unit
                 }
             },

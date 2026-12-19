@@ -16,7 +16,6 @@ enum class LauncherIconType {
     ENGLISH, // 英単語
     TORII,   // 日本史
     CODE,    // IT・CS
-    MIX,     // ランダム / 苦手復習
     CLOSE,   // 閉じる
 }
 
@@ -49,11 +48,11 @@ object LauncherIconRenderer {
         val outerRadius = size / 2f - 2f
 
         val fillPaint = Paint().apply {
-            isAntiAlias = false
+            isAntiAlias = true
             style = Paint.Style.FILL
         }
         val strokePaint = Paint().apply {
-            isAntiAlias = false
+            isAntiAlias = true
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
@@ -61,8 +60,8 @@ object LauncherIconRenderer {
 
         val ink: Int
         if (focused) {
-            // 外側の細い光彩リング + 内側の白塗り円
-            strokePaint.color = Color.WHITE
+            // 外側の柔らかい光彩リング（中間輝度） + 内側の白塗り円
+            strokePaint.color = Color.rgb(192, 192, 192)
             strokePaint.strokeWidth = 2.5f
             canvas.drawCircle(cx, cy, outerRadius, strokePaint)
 
@@ -70,8 +69,12 @@ object LauncherIconRenderer {
             canvas.drawCircle(cx, cy, outerRadius - 5f, fillPaint)
             ink = Color.BLACK
         } else {
-            strokePaint.color = Color.WHITE
-            strokePaint.strokeWidth = 3f
+            // ほのかに光る背景リング + 白リング
+            fillPaint.color = Color.rgb(36, 36, 36)
+            canvas.drawCircle(cx, cy, outerRadius - 3f, fillPaint)
+
+            strokePaint.color = Color.rgb(220, 220, 220)
+            strokePaint.strokeWidth = 2.8f
             canvas.drawCircle(cx, cy, outerRadius - 2f, strokePaint)
             ink = Color.WHITE
         }
@@ -86,15 +89,16 @@ object LauncherIconRenderer {
             textSize = size * 0.175f
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
-            isAntiAlias = false
+            isAntiAlias = true
         }
         val labelY = size * 0.78f - (labelPaint.descent() + labelPaint.ascent()) / 2f
         canvas.drawText(shortLabel, cx, labelY, labelPaint)
 
         val colors = IntArray(size * size)
         bitmap.getPixels(colors, 0, size, 0, 0, size, size)
+        // SABERA の 3bit (8階調) グレースケールを活かして滑らかに表示
         val pixels = ByteArray(colors.size) { index ->
-            if (Color.red(colors[index]) >= 128) 0xFF.toByte() else 0x00
+            Color.red(colors[index]).toByte()
         }
 
         return LauncherIconBitmap(
@@ -119,12 +123,12 @@ object LauncherIconRenderer {
             strokeWidth = 3.5f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            isAntiAlias = false
+            isAntiAlias = true
         }
         val fill = Paint().apply {
             color = ink
             style = Paint.Style.FILL
-            isAntiAlias = false
+            isAntiAlias = true
         }
 
         when (type) {
@@ -150,7 +154,7 @@ object LauncherIconRenderer {
                     textSize = r * 1.35f
                     textAlign = Paint.Align.CENTER
                     isFakeBoldText = true
-                    isAntiAlias = false
+                    isAntiAlias = true
                 }
                 val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText("Aa", cx, y, textPaint)
@@ -181,26 +185,10 @@ object LauncherIconRenderer {
                     textSize = r * 1.15f
                     textAlign = Paint.Align.CENTER
                     isFakeBoldText = true
-                    isAntiAlias = false
+                    isAntiAlias = true
                 }
                 val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText("</>", cx, y, textPaint)
-            }
-
-            LauncherIconType.MIX -> {
-                // 5 芒星（ランダム / 苦手特訓）
-                val path = Path()
-                val outer = r * 0.85f
-                val inner = r * 0.38f
-                for (i in 0 until 10) {
-                    val angle = Math.toRadians(-90.0 + i * 36.0)
-                    val radius = if (i % 2 == 0) outer else inner
-                    val px = cx + (radius * cos(angle)).toFloat()
-                    val py = cy + (radius * sin(angle)).toFloat()
-                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-                path.close()
-                canvas.drawPath(path, fill)
             }
 
             LauncherIconType.CLOSE -> {

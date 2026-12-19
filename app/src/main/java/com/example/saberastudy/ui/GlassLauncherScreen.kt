@@ -3,6 +3,7 @@ package com.example.saberastudy.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,7 +54,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-// 下端が見切れないよう y <= 290 に収める丸型グリッド配置
+// 下端が見切れないよう y <= 292 に収める丸型グリッド配置
 private const val ICON_SIZE = 88
 private const val ICON_GAP = 48
 private const val ICON_ROW_GAP = 16
@@ -79,15 +80,13 @@ private const val POINTER_ELEMENT_ID = 1
 private const val POINTER_SIZE = 28
 private const val POINTER_MOVE_PX = 8
 
-private const val DEFAULT_INDEX = (GRID_ROWS - 1) * GRID_COLUMNS + GRID_COLUMNS / 2 // 下段中央
+// 下段中央（index = 4）は何も置かない空白スペース
+private const val DEFAULT_INDEX = (GRID_ROWS - 1) * GRID_COLUMNS + GRID_COLUMNS / 2
 private const val CURSOR_POLL_MS = 100L
-private const val INITIAL_GRACE_MS = 500L
 private const val PROGRESS_STEPS = 6
 
 sealed interface LauncherAction {
     data class StartDeck(val deckId: String) : LauncherAction
-    data object StartRandomMix : LauncherAction
-    data object StartWeakReview : LauncherAction
     data object CloseLauncher : LauncherAction
 }
 
@@ -99,80 +98,63 @@ private data class StudyLauncherItem(
     val action: LauncherAction,
 )
 
+// index = 4（下段中央）は null で完全な空白にする
+private val launcherSlots: List<StudyLauncherItem?> = listOf(
+    StudyLauncherItem(
+        LauncherIconType.GLASSES,
+        "XR",
+        "SABERA・XR 豆知識",
+        "体験会デモ向け（8問）",
+        LauncherAction.StartDeck("sabera_demo"),
+    ),
+    StudyLauncherItem(
+        LauncherIconType.ENGLISH,
+        "英単語",
+        "英単語（大学・TOEIC）",
+        "スキマ時間暗記（10問）",
+        LauncherAction.StartDeck("english_basic"),
+    ),
+    StudyLauncherItem(
+        LauncherIconType.TORII,
+        "日本史",
+        "日本史 一問一答",
+        "年号・歴史用語（10問）",
+        LauncherAction.StartDeck("jp_history"),
+    ),
+    StudyLauncherItem(
+        LauncherIconType.CODE,
+        "IT用語",
+        "IT・CS 基礎用語",
+        "基本情報・開発用語（10問）",
+        LauncherAction.StartDeck("it_terms"),
+    ),
+    null, // 下段中央は空白
+    StudyLauncherItem(
+        LauncherIconType.CLOSE,
+        "閉じる",
+        "ランチャーを閉じる",
+        "メイン画面へ戻る",
+        LauncherAction.CloseLauncher,
+    ),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassLauncherScreen(
     viewModel: StudyViewModel,
     isGlassConnected: Boolean,
-    weakCount: Int,
     onAction: (LauncherAction) -> Unit,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val imuFlow = remember { MutableStateFlow<CommandManager.ImuData?>(null) }
 
-    val items = remember(weakCount) {
-        val centerItem = if (weakCount > 0) {
-            StudyLauncherItem(
-                iconType = LauncherIconType.MIX,
-                shortLabel = "復習",
-                label = "苦手だけ復習 (${weakCount}問)",
-                subtitle = "間違えた問題を集中チェック",
-                action = LauncherAction.StartWeakReview,
-            )
-        } else {
-            StudyLauncherItem(
-                iconType = LauncherIconType.MIX,
-                shortLabel = "ランダム",
-                label = "全分野ミックス (8問)",
-                subtitle = "全デッキからランダム出題",
-                action = LauncherAction.StartRandomMix,
-            )
-        }
-        listOf(
-            StudyLauncherItem(
-                LauncherIconType.GLASSES,
-                "XR",
-                "SABERA・XR 豆知識",
-                "体験会デモ向け（8問）",
-                LauncherAction.StartDeck("sabera_demo"),
-            ),
-            StudyLauncherItem(
-                LauncherIconType.ENGLISH,
-                "英単語",
-                "英単語（大学・TOEIC）",
-                "スキマ時間暗記（10問）",
-                LauncherAction.StartDeck("english_basic"),
-            ),
-            StudyLauncherItem(
-                LauncherIconType.TORII,
-                "日本史",
-                "日本史 一問一答",
-                "年号・歴史用語（10問）",
-                LauncherAction.StartDeck("jp_history"),
-            ),
-            StudyLauncherItem(
-                LauncherIconType.CODE,
-                "IT用語",
-                "IT・CS 基礎用語",
-                "基本情報・開発用語（10問）",
-                LauncherAction.StartDeck("it_terms"),
-            ),
-            centerItem,
-            StudyLauncherItem(
-                LauncherIconType.CLOSE,
-                "閉じる",
-                "ランチャーを閉じる",
-                "メイン画面へ戻る",
-                LauncherAction.CloseLauncher,
-            ),
-        )
-    }
-
-    val icons = remember(items) {
-        items.map { item ->
-            LauncherIconRenderer.render(item.iconType, item.shortLabel, focused = false, size = ICON_SIZE) to
-                LauncherIconRenderer.render(item.iconType, item.shortLabel, focused = true, size = ICON_SIZE)
+    val icons = remember {
+        launcherSlots.map { item ->
+            item?.let {
+                LauncherIconRenderer.render(it.iconType, it.shortLabel, focused = false, size = ICON_SIZE) to
+                    LauncherIconRenderer.render(it.iconType, it.shortLabel, focused = true, size = ICON_SIZE)
+            }
         }
     }
 
@@ -185,7 +167,7 @@ fun GlassLauncherScreen(
 
     fun triggerSelection(index: Int) {
         if (triggered) return
-        val item = items.getOrNull(index) ?: return
+        val item = launcherSlots.getOrNull(index) ?: return
         triggered = true
         viewModel.closeCanvas()
         onAction(item.action)
@@ -216,7 +198,7 @@ fun GlassLauncherScreen(
         }
     }
 
-    LaunchedEffect(isGlassConnected, items) {
+    LaunchedEffect(isGlassConnected) {
         if (!isGlassConnected) return@LaunchedEffect
 
         var center = imuFlow.value
@@ -229,19 +211,20 @@ fun GlassLauncherScreen(
 
         focused = DEFAULT_INDEX
         dwellElapsedMs = 0L
-        var graceRemainingMs = INITIAL_GRACE_MS
         var columnCell = GRID_COLUMNS / 2
         var pointerX = pointerX(columnCell.toFloat())
-        var lastSentStep = 0
+        var lastSentStep = -1
 
         viewModel.sendCanvas(
             listOf(
-                descriptionElement(items[focused], 0L, dwellTargetSeconds * 1000L),
+                descriptionElement(launcherSlots[focused], 0L, dwellTargetSeconds * 1000L),
                 pointerElement(pointerX, focused / GRID_COLUMNS),
             ),
         )
-        items.indices.forEach { index ->
-            val bmp = icons[index].let { if (index == focused) it.second else it.first }
+        // アイコンがあるスロットだけ描画（空白スロットは送らない）
+        launcherSlots.indices.forEach { index ->
+            val pair = icons[index] ?: return@forEach
+            val bmp = if (index == focused) pair.second else pair.first
             viewModel.sendCanvasImage(
                 id = index,
                 x = iconX(index),
@@ -270,26 +253,29 @@ fun GlassLauncherScreen(
                 columnCell = GRID_COLUMNS / 2
                 pointerX = pointerX(columnCell.toFloat())
                 dwellElapsedMs = 0L
-                graceRemainingMs = INITIAL_GRACE_MS
                 lastSentStep = -1
 
                 if (previous != DEFAULT_INDEX) {
-                    viewModel.sendCanvasImage(
-                        id = previous,
-                        x = iconX(previous),
-                        y = iconY(previous),
-                        width = ICON_SIZE,
-                        height = ICON_SIZE,
-                        grayscale = icons[previous].first.pixels,
-                    )
-                    viewModel.sendCanvasImage(
-                        id = DEFAULT_INDEX,
-                        x = iconX(DEFAULT_INDEX),
-                        y = iconY(DEFAULT_INDEX),
-                        width = ICON_SIZE,
-                        height = ICON_SIZE,
-                        grayscale = icons[DEFAULT_INDEX].second.pixels,
-                    )
+                    icons[previous]?.let { prevPair ->
+                        viewModel.sendCanvasImage(
+                            id = previous,
+                            x = iconX(previous),
+                            y = iconY(previous),
+                            width = ICON_SIZE,
+                            height = ICON_SIZE,
+                            grayscale = prevPair.first.pixels,
+                        )
+                    }
+                    icons[DEFAULT_INDEX]?.let { defPair ->
+                        viewModel.sendCanvasImage(
+                            id = DEFAULT_INDEX,
+                            x = iconX(DEFAULT_INDEX),
+                            y = iconY(DEFAULT_INDEX),
+                            width = ICON_SIZE,
+                            height = ICON_SIZE,
+                            grayscale = defPair.second.pixels,
+                        )
+                    }
                 }
                 viewModel.sendCanvasElements(
                     listOf(
@@ -311,29 +297,32 @@ fun GlassLauncherScreen(
                     focused = next
                     pointerX = nextPointerX
                     dwellElapsedMs = 0L
-                    graceRemainingMs = 0L
                     lastSentStep = 0
                     statusNotice = null
 
-                    viewModel.sendCanvasImage(
-                        id = previous,
-                        x = iconX(previous),
-                        y = iconY(previous),
-                        width = ICON_SIZE,
-                        height = ICON_SIZE,
-                        grayscale = icons[previous].first.pixels,
-                    )
-                    viewModel.sendCanvasImage(
-                        id = next,
-                        x = iconX(next),
-                        y = iconY(next),
-                        width = ICON_SIZE,
-                        height = ICON_SIZE,
-                        grayscale = icons[next].second.pixels,
-                    )
+                    icons[previous]?.let { prevPair ->
+                        viewModel.sendCanvasImage(
+                            id = previous,
+                            x = iconX(previous),
+                            y = iconY(previous),
+                            width = ICON_SIZE,
+                            height = ICON_SIZE,
+                            grayscale = prevPair.first.pixels,
+                        )
+                    }
+                    icons[next]?.let { nextPair ->
+                        viewModel.sendCanvasImage(
+                            id = next,
+                            x = iconX(next),
+                            y = iconY(next),
+                            width = ICON_SIZE,
+                            height = ICON_SIZE,
+                            grayscale = nextPair.second.pixels,
+                        )
+                    }
                     viewModel.sendCanvasElements(
                         listOf(
-                            descriptionElement(items[next], 0L, dwellTargetSeconds * 1000L),
+                            descriptionElement(launcherSlots[next], 0L, dwellTargetSeconds * 1000L),
                             pointerElement(pointerX, row),
                         ),
                     )
@@ -344,30 +333,30 @@ fun GlassLauncherScreen(
                 }
             }
 
-            // 開いた直後・リセット直後の短い猶予後に注視カウント開始
-            if (graceRemainingMs > 0L) {
-                graceRemainingMs = (graceRemainingMs - CURSOR_POLL_MS).coerceAtLeast(0L)
-                continue
-            }
-
-            val currentItem = items[focused]
+            // アイコンがあるスロットに合わせている間だけ注視カウント進行
+            val currentItem = launcherSlots[focused]
             val targetMs = dwellTargetSeconds * 1000L
-            dwellElapsedMs = (dwellElapsedMs + CURSOR_POLL_MS).coerceAtMost(targetMs)
-            val step = ((dwellElapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
-            if (step != lastSentStep) {
-                lastSentStep = step
-                viewModel.sendCanvasElements(
-                    listOf(descriptionElement(currentItem, dwellElapsedMs, targetMs)),
-                )
-            }
-            if (dwellElapsedMs >= targetMs) {
-                triggerSelection(focused)
-                return@LaunchedEffect
+            if (currentItem != null) {
+                dwellElapsedMs = (dwellElapsedMs + CURSOR_POLL_MS).coerceAtMost(targetMs)
+                val step = ((dwellElapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
+                if (step != lastSentStep) {
+                    lastSentStep = step
+                    viewModel.sendCanvasElements(
+                        listOf(descriptionElement(currentItem, dwellElapsedMs, targetMs)),
+                    )
+                }
+                if (dwellElapsedMs >= targetMs) {
+                    triggerSelection(focused)
+                    return@LaunchedEffect
+                }
+            } else if (dwellElapsedMs != 0L) {
+                dwellElapsedMs = 0L
+                lastSentStep = -1
             }
         }
     }
 
-    val currentItem = items[focused]
+    val currentItem = launcherSlots[focused]
     val progress = (dwellElapsedMs.toFloat() / (dwellTargetSeconds * 1000f)).coerceIn(0f, 1f)
 
     Scaffold(
@@ -426,7 +415,7 @@ fun GlassLauncherScreen(
                 }
             }
 
-            // 丸型アイコン グリッドプレビュー
+            // 丸型アイコン グリッドプレビュー（下段中央は空白）
             (0 until GRID_ROWS).forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -435,26 +424,31 @@ fun GlassLauncherScreen(
                 ) {
                     (0 until GRID_COLUMNS).forEach { column ->
                         val index = row * GRID_COLUMNS + column
-                        val item = items[index]
-                        val bmp = icons[index].let { if (index == focused) it.second else it.first }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                focused = index
-                                dwellElapsedMs = 0L
-                            },
-                        ) {
-                            Image(
-                                bitmap = bmp.preview,
-                                contentDescription = item.label,
-                                modifier = Modifier.size(76.dp),
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = item.shortLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (index == focused) FontWeight.Bold else FontWeight.Normal,
-                            )
+                        val item = launcherSlots[index]
+                        val pair = icons[index]
+                        if (item == null || pair == null) {
+                            Box(modifier = Modifier.size(76.dp))
+                        } else {
+                            val bmp = if (index == focused) pair.second else pair.first
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    focused = index
+                                    dwellElapsedMs = 0L
+                                },
+                            ) {
+                                Image(
+                                    bitmap = bmp.preview,
+                                    contentDescription = item.label,
+                                    modifier = Modifier.size(76.dp),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = item.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (index == focused) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            }
                         }
                     }
                 }
@@ -464,13 +458,17 @@ fun GlassLauncherScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = currentItem.label,
+                    text = currentItem?.label ?: "首を動かしてデッキを選択",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
-                val remainSec = ((dwellTargetSeconds * 1000L - dwellElapsedMs).coerceAtLeast(0L)) / 1000f
                 Text(
-                    text = String.format(Locale.US, "%s  |  決定まで %.1f 秒", currentItem.subtitle, remainSec),
+                    text = if (currentItem != null) {
+                        val remainSec = ((dwellTargetSeconds * 1000L - dwellElapsedMs).coerceAtLeast(0L)) / 1000f
+                        String.format(Locale.US, "%s  |  決定まで %.1f 秒", currentItem.subtitle, remainSec)
+                    } else {
+                        "右つる長押しで正面リセット"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -488,6 +486,7 @@ fun GlassLauncherScreen(
             ) {
                 Button(
                     onClick = { triggerSelection(focused) },
+                    enabled = currentItem != null,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("今すぐ決定")
@@ -528,21 +527,26 @@ fun GlassLauncherScreen(
 }
 
 private fun descriptionElement(
-    item: StudyLauncherItem,
+    item: StudyLauncherItem?,
     elapsedMs: Long,
     targetMs: Long,
 ): CommandManager.CanvasElement {
-    val filled = ((elapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
-    val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
-    val remainSec = ceil((targetMs - elapsedMs).coerceAtLeast(0L) / 1000.0).toInt()
-    val line2 = if (remainSec <= 0) "決定！" else "[$bar] あと${remainSec}秒  (長押:正面)"
+    val text = if (item == null) {
+        "首を動かしてデッキを選択\n(長押し: 正面リセット)"
+    } else {
+        val filled = ((elapsedMs * PROGRESS_STEPS) / targetMs).toInt().coerceIn(0, PROGRESS_STEPS)
+        val bar = "■".repeat(filled) + "□".repeat(PROGRESS_STEPS - filled)
+        val remainSec = ceil((targetMs - elapsedMs).coerceAtLeast(0L) / 1000.0).toInt()
+        val line2 = if (remainSec <= 0) "決定！" else "[$bar] あと${remainSec}秒  (長押:正面)"
+        "${item.label}\n$line2"
+    }
     return CommandManager.CanvasElement(
         id = 0,
         x = TEXT_X,
         y = TEXT_Y,
         width = TEXT_WIDTH,
         height = TEXT_HEIGHT,
-        text = "${item.label}\n$line2",
+        text = text,
     )
 }
 
