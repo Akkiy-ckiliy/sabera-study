@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -193,6 +194,22 @@ fun StudyScreen(
                 },
             )
 
+            if (state.isSafetyPaused) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFE65100),
+                ) {
+                    Text(
+                        text = "⚠ 歩行検知：安全のため一時停止中（グラス消灯・立ち止まると自動再開）",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
             GlassPreviewCard(state = state)
 
             when (state.phase) {
@@ -241,6 +258,7 @@ fun StudyScreen(
             ImuDebugAndSensitivityCard(
                 state = state,
                 onSelectSensitivity = viewModel::selectImuSensitivity,
+                onToggleWalkSafety = viewModel::setWalkSafetyEnabled,
             )
 
             Spacer(Modifier.height(16.dp))
@@ -840,6 +858,7 @@ private fun FinishedResultSection(
 private fun ImuDebugAndSensitivityCard(
     state: StudyUiState,
     onSelectSensitivity: (ImuSensitivity) -> Unit,
+    onToggleWalkSafety: (Boolean) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -847,8 +866,34 @@ private fun ImuDebugAndSensitivityCard(
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("歩行時セーフティ停止", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (state.walkSafetyEnabled) {
+                            val motionLabel = if (state.isWalkingDetected) "歩行検知中" else "静止中"
+                            "歩くと自動で停止・消灯（現在: $motionLabel / 揺れ ${state.latestAccelDeviationMg.toInt()}mg）"
+                        } else {
+                            "オフ（歩きながらでも停止しません）"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.walkSafetyEnabled,
+                    onCheckedChange = onToggleWalkSafety,
+                )
+            }
+
+            HorizontalDivider()
+
             Text("IMU ジェスチャー設定・モニタ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ImuSensitivity.entries.forEach { sensitivity ->

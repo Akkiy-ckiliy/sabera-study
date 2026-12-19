@@ -183,6 +183,16 @@ object GlassCanvasRenderer {
         )
     }
 
+    fun renderSafetyPaused(commandManager: CommandManager) {
+        commandManager.sendLayout(
+            mode = CommandManager.LayoutMode.TOP_BOTTOM,
+            texts = mapOf(
+                REGION_TOP to "[歩行検知] 安全のため停止",
+                REGION_BOTTOM to "立ち止まると自動再開します",
+            ),
+        )
+    }
+
     fun closeToHome(commandManager: CommandManager) {
         commandManager.closeLayout()
         commandManager.enterHomePage()

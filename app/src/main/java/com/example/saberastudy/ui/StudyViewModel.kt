@@ -11,6 +11,7 @@ import com.example.saberastudy.model.StudyPhase
 import com.example.saberastudy.model.StudyUiState
 import com.example.saberastudy.sabera.HeadGesture
 import com.example.saberastudy.sabera.ImuGestureDetector
+import com.example.saberastudy.sabera.MotionSafetyDetector
 import com.example.saberastudy.sabera.SaberaGateway
 import com.example.saberastudy.voice.VoiceAnswerEngine
 import com.example.saberastudy.voice.VoiceMatchResult
@@ -34,6 +35,7 @@ class StudyViewModel(
     private val voiceEngine: VoiceAnswerEngine,
     private val scope: CoroutineScope,
     private val imuDetector: ImuGestureDetector = ImuGestureDetector(),
+    private val motionSafetyDetector: MotionSafetyDetector = MotionSafetyDetector(),
 ) {
     private val presetDecks = DeckRepository.getPresetDecks()
 
@@ -53,8 +55,10 @@ class StudyViewModel(
     val returnToLauncherEvents: SharedFlow<Unit> = _returnToLauncherEvents.asSharedFlow()
 
     private var startedFromLauncher: Boolean = false
+    private var manualPausedBeforeSafety: Boolean = false
     private var timerJob: Job? = null
     private var voiceAdvanceJob: Job? = null
+    private var safetyHideJob: Job? = null
     private var lastImuUiUpdateMs: Long = 0L
 
     init {
@@ -88,8 +92,28 @@ class StudyViewModel(
         scope.launch {
             gateway.imuEvents.collect { data ->
                 val state = _uiState.value
+                val motion = motionSafetyDetector.onSample(
+                    timestampMs = data.timestampMs,
+                    accelXMilliG = data.accelXMilliG,
+                    accelYMilliG = data.accelYMilliG,
+                    accelZMilliG = data.accelZMilliG,
+                )
+
+                if (state.walkSafetyEnabled) {
+                    val isActiveStudy =
+                        state.phase == StudyPhase.QUESTION || state.phase == StudyPhase.ANSWER_WAIT_JUDGE
+                    if (motion.isWalking && isActiveStudy && !state.isSafetyPaused) {
+                        enterSafetyPause()
+                    } else if (!motion.isWalking && state.isSafetyPaused) {
+                        exitSafetyPause()
+                    }
+                }
+
+                val latestState = _uiState.value
                 val detectionEnabled =
-                    state.phase == StudyPhase.ANSWER_WAIT_JUDGE && !state.isPaused
+                    latestState.phase == StudyPhase.ANSWER_WAIT_JUDGE &&
+                        !latestState.isPaused &&
+                        !latestState.isSafetyPaused
 
                 val detected = imuDetector.onSample(
                     timestampMs = data.timestampMs,
@@ -104,6 +128,8 @@ class StudyViewModel(
                         it.copy(
                             latestPitch = data.pitchDegrees,
                             latestYaw = data.yawDegrees,
+                            isWalkingDetected = motion.isWalking,
+                            latestAccelDeviationMg = motion.deviationMg,
                         )
                     }
                 }
@@ -218,6 +244,71 @@ class StudyViewModel(
         _uiState.update { it.copy(imuSensitivity = sensitivity) }
     }
 
+    fun setWalkSafetyEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(walkSafetyEnabled = enabled) }
+        if (!enabled && _uiState.value.isSafetyPaused) {
+            exitSafetyPause()
+        }
+    }
+
+    private fun enterSafetyPause() {
+        val state = _uiState.value
+        if (state.isSafetyPaused) return
+        manualPausedBeforeSafety = state.isPaused
+        timerJob?.cancel()
+        voiceAdvanceJob?.cancel()
+        safetyHideJob?.cancel()
+        voiceEngine.stopListening()
+        imuDetector.reset()
+
+        _uiState.update {
+            it.copy(
+                isSafetyPaused = true,
+                isPaused = true,
+                isVoiceListening = false,
+                isWalkingDetected = true,
+                lastGestureLabel = "歩行検知 → 安全のため一時停止",
+            )
+        }
+
+        // 1 秒だけ安全停止メッセージを出したあと視界を完全クリア（透過確保）
+        gateway.showSafetyPausedNotice()
+        safetyHideJob = scope.launch {
+            delay(1000L)
+            if (_uiState.value.isSafetyPaused) {
+                gateway.closeLayout()
+            }
+        }
+    }
+
+    private fun exitSafetyPause() {
+        safetyHideJob?.cancel()
+        val state = _uiState.value
+        if (!state.isSafetyPaused) return
+        val resumeActive = !manualPausedBeforeSafety
+        manualPausedBeforeSafety = false
+        imuDetector.reset()
+
+        _uiState.update {
+            it.copy(
+                isSafetyPaused = false,
+                isPaused = !resumeActive,
+                isWalkingDetected = false,
+                lastGestureLabel = if (resumeActive) "静止検知 → 自動再開" else "静止検知（一時停止中）",
+            )
+        }
+
+        if (state.phase == StudyPhase.QUESTION) {
+            if (resumeActive) {
+                renderCurrentQuestionAndStartMode()
+            } else {
+                resyncGlassDisplay()
+            }
+        } else if (state.phase == StudyPhase.ANSWER_WAIT_JUDGE) {
+            resyncGlassDisplay()
+        }
+    }
+
     fun startSelectedDeck() {
         val deck = _uiState.value.selectedDeck ?: return
         if (deck.cards.isEmpty()) return
@@ -243,14 +334,17 @@ class StudyViewModel(
     private fun startSession(cards: List<FlashCard>, isReview: Boolean) {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        safetyHideJob?.cancel()
         voiceEngine.stopListening()
         imuDetector.reset()
+        manualPausedBeforeSafety = false
         val duration = _uiState.value.timerSeconds
 
         _uiState.update {
             it.copy(
                 phase = StudyPhase.QUESTION,
                 isPaused = false,
+                isSafetyPaused = false,
                 isReviewRound = isReview,
                 queue = cards,
                 currentIndex = 0,
@@ -452,13 +546,16 @@ class StudyViewModel(
     fun stopSession() {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        safetyHideJob?.cancel()
         voiceEngine.stopListening()
         imuDetector.reset()
         startedFromLauncher = false
+        manualPausedBeforeSafety = false
         _uiState.update {
             it.copy(
                 phase = StudyPhase.IDLE,
                 isPaused = false,
+                isSafetyPaused = false,
                 isVoiceListening = false,
                 partialVoiceText = "",
                 voiceStatusMessage = null,
@@ -473,13 +570,16 @@ class StudyViewModel(
         val shouldReturnToLauncher = startedFromLauncher
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        safetyHideJob?.cancel()
         voiceEngine.stopListening()
         imuDetector.reset()
         startedFromLauncher = false
+        manualPausedBeforeSafety = false
         _uiState.update {
             it.copy(
                 phase = StudyPhase.IDLE,
                 isPaused = false,
+                isSafetyPaused = false,
                 isVoiceListening = false,
                 partialVoiceText = "",
                 voiceStatusMessage = null,
@@ -751,6 +851,7 @@ class StudyViewModel(
     fun onDestroy() {
         timerJob?.cancel()
         voiceAdvanceJob?.cancel()
+        safetyHideJob?.cancel()
         voiceEngine.destroy()
         gateway.shutdown()
     }

@@ -268,6 +268,12 @@ class SaberaGateway(
         }
     }
 
+    fun showSafetyPausedNotice() {
+        withCommandManager("renderSafetyPaused") { cm ->
+            GlassCanvasRenderer.renderSafetyPaused(cm)
+        }
+    }
+
     fun closeToHome() {
         withCommandManager("closeToHome") { cm ->
             GlassCanvasRenderer.closeToHome(cm)
