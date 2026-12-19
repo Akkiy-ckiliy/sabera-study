@@ -191,10 +191,13 @@ class VoiceAnswerEngine(
             for (candidate in candidates) {
                 val normCand = normalize(candidate)
                 if (normCand.isEmpty()) continue
+                val looseCand = foldJapaneseLongVowels(normCand)
                 val matched = normalizedTargets.any { target ->
+                    val looseTarget = foldJapaneseLongVowels(target)
                     normCand == target ||
                         (target.length >= 2 && normCand.contains(target)) ||
-                        (normCand.length >= 2 && target.contains(normCand))
+                        (normCand.length >= 2 && target.contains(normCand)) ||
+                        (looseTarget.length >= 3 && (looseCand == looseTarget || looseCand.contains(looseTarget)))
                 }
                 if (matched) {
                     return VoiceMatchResult(
@@ -225,6 +228,23 @@ class VoiceAnswerEngine(
                 if (ch in '\u30A1'..'\u30F6') {
                     sb.append((ch.code - 0x60).toChar())
                 } else {
+                    sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        /**
+         * 日本語の長音ゆれ（「とうきょう」⇔「とーきょー」「トウキョー」等）を吸収する。
+         * お段・拗音直後の「う」や連続母音を圧縮して比較する。
+         */
+        private fun foldJapaneseLongVowels(hiragana: String): String {
+            val sb = StringBuilder(hiragana.length)
+            for (i in hiragana.indices) {
+                val ch = hiragana[i]
+                val prev = if (i > 0) hiragana[i - 1] else '\u0000'
+                val isOColumnFollowedByU = ch == 'う' && prev in "おこそとのほもよろをごぞどぼぽょ"
+                if (!isOColumnFollowedByU) {
                     sb.append(ch)
                 }
             }
