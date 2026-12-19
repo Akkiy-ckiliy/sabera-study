@@ -104,7 +104,7 @@ private const val HUD_TEXT_H = 68
 
 private const val POLL_MS = 80L
 private const val PROGRESS_STEPS = 6
-private const val DECKS_PER_PAGE = 3
+private const val DECKS_PER_PAGE = 2
 
 private const val DECK_DWELL_MS = 2500L
 private const val PAGE_DWELL_MS = 2000L
@@ -121,6 +121,7 @@ private sealed interface TargetAction {
     data class PickDeck(val deckId: String) : TargetAction
     data object PrevPage : TargetAction
     data object NextPage : TargetAction
+    data object CloseLauncher : TargetAction
     data object ToggleAudio : TargetAction
     data object ToggleMic : TargetAction
     data object CycleTimer : TargetAction
@@ -150,6 +151,8 @@ fun GlassLauncherScreen(
     viewModel: StudyViewModel,
     isGlassConnected: Boolean,
     onRequestAudioPermission: () -> Unit,
+    onCaptureScreenshot: () -> Unit,
+    isCapturingScreenshot: Boolean,
     onStartStudy: (deckId: String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -227,17 +230,23 @@ fun GlassLauncherScreen(
             }
 
             TargetAction.PrevPage -> {
-                pageIndex = (safePage - 1).coerceAtLeast(0)
+                pageIndex = (safePage - 1 + totalPages) % totalPages
                 latchedKey = target.key
                 dwellElapsedMs = 0L
-                statusNotice = "前のページへ移動"
+                statusNotice = "ページ ${pageIndex + 1}/$totalPages へ移動"
             }
 
             TargetAction.NextPage -> {
-                pageIndex = (safePage + 1).coerceAtMost(totalPages - 1)
+                pageIndex = (safePage + 1) % totalPages
                 latchedKey = target.key
                 dwellElapsedMs = 0L
-                statusNotice = "次のページへ移動"
+                statusNotice = "ページ ${pageIndex + 1}/$totalPages へ移動"
+            }
+
+            TargetAction.CloseLauncher -> {
+                startedStudy = true
+                viewModel.closeCanvas()
+                onBack()
             }
 
             TargetAction.ToggleAudio -> {
@@ -567,6 +576,14 @@ fun GlassLauncherScreen(
                     )
                 },
                 actions = {
+                    if (isGlassConnected) {
+                        TextButton(
+                            onClick = onCaptureScreenshot,
+                            enabled = !isCapturingScreenshot,
+                        ) {
+                            Text(if (isCapturingScreenshot) "撮影中" else "スクショ")
+                        }
+                    }
                     TextButton(
                         onClick = {
                             if (stage == LauncherStage.CONFIGURE_STUDY) {
@@ -767,8 +784,9 @@ private fun buildDeckPageTargets(
     val result = mutableListOf<LauncherTarget>()
     val start = pageIndex * DECKS_PER_PAGE
     val pageDecks = decks.drop(start).take(DECKS_PER_PAGE)
-    val topXs = listOf(112f, 288f, 464f)
+    val topXs = listOf(112f, 288f)
 
+    // 上段左・中: 科目 2 つ
     pageDecks.forEachIndexed { idx, deck ->
         result += LauncherTarget(
             key = "deck_${deck.id}",
@@ -784,8 +802,25 @@ private fun buildDeckPageTargets(
         )
     }
 
-    // 左端: 前のページ (<)
-    if (pageIndex > 0) {
+    // 上段右: 常設の「閉じる」
+    result += LauncherTarget(
+        key = "launcher_close",
+        imageId = 2,
+        centerX = 464f,
+        centerY = 58f,
+        iconType = LauncherIconType.CLOSE,
+        shortLabel = "閉じる",
+        label = "ランチャーを閉じる",
+        subtitle = "2秒合わせでコントローラへ戻る",
+        dwellMs = PAGE_DWELL_MS,
+        action = TargetAction.CloseLauncher,
+    )
+
+    // 下段左右: 循環ページ送り (< / >)
+    if (totalPages > 1) {
+        val prevPageNum = ((pageIndex - 1 + totalPages) % totalPages) + 1
+        val nextPageNum = ((pageIndex + 1) % totalPages) + 1
+
         result += LauncherTarget(
             key = "page_prev",
             imageId = 3,
@@ -793,15 +828,12 @@ private fun buildDeckPageTargets(
             centerY = 160f,
             iconType = LauncherIconType.PREV_PAGE,
             shortLabel = "前へ",
-            label = "前のページ (${pageIndex}/$totalPages)",
-            subtitle = "2秒合わせで移動",
+            label = "前のページ ($prevPageNum/$totalPages)",
+            subtitle = "2秒合わせで移動（端で循環）",
             dwellMs = PAGE_DWELL_MS,
             action = TargetAction.PrevPage,
         )
-    }
 
-    // 右端: 次のページ (>)
-    if (pageIndex < totalPages - 1) {
         result += LauncherTarget(
             key = "page_next",
             imageId = 4,
@@ -809,8 +841,8 @@ private fun buildDeckPageTargets(
             centerY = 160f,
             iconType = LauncherIconType.NEXT_PAGE,
             shortLabel = "次へ",
-            label = "次のページ (${pageIndex + 2}/$totalPages)",
-            subtitle = "2秒合わせで移動",
+            label = "次のページ ($nextPageNum/$totalPages)",
+            subtitle = "2秒合わせで移動（端で循環）",
             dwellMs = PAGE_DWELL_MS,
             action = TargetAction.NextPage,
         )

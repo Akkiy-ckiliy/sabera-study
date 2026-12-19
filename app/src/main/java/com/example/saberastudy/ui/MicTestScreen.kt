@@ -1,5 +1,7 @@
 package com.example.saberastudy.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.sqrt
 
@@ -57,20 +64,115 @@ fun MicTestScreen(
     val voiceEngine = viewModel.voiceAnswerEngine
     val speechAvailable = remember { voiceEngine.isAvailable() }
 
-    // 1. スマホ音声認識テスト（SpeechRecognizer）の状態
+    // 1. 連続文字起こしモード（話した文字をそのままグラス＆スマホへ出力し続ける）
+    var isContinuousActive by remember { mutableStateOf(false) }
     var isSpeechListening by remember { mutableStateOf(false) }
     var speechRms by remember { mutableFloatStateOf(0f) }
-    var speechPartial by remember { mutableStateOf("") }
-    var speechCandidates by remember { mutableStateOf<List<String>>(emptyList()) }
-    var speechStatus by remember { mutableStateOf("待機中（「テスト開始」を押して話してください）") }
+    var liveText by remember { mutableStateOf("まだ入力がありません") }
+    var speechStatus by remember { mutableStateOf("「連続文字起こし開始」を押して話してみてください") }
+    val history = remember { mutableStateListOf<String>() }
+    var restartJob by remember { mutableStateOf<Job?>(null) }
 
-    // 2. SABERA グラス内蔵マイク（PCM16 / 16kHz）の状態
+    // 2. SABERA グラス内蔵マイク（PCM16 / 16kHz）
     var isGlassMicRunning by remember { mutableStateOf(false) }
     var glassMicLevel by remember { mutableFloatStateOf(0f) }
     var glassMicPeak by remember { mutableFloatStateOf(0f) }
     var glassMicBytes by remember { mutableLongStateOf(0L) }
     var glassMicChunks by remember { mutableIntStateOf(0) }
     var glassMicError by remember { mutableStateOf<String?>(null) }
+
+    fun launchOneListeningRound() {
+        if (!isContinuousActive) return
+        speechRms = 0f
+        voiceEngine.startListening(
+            languageTag = "ja-JP",
+            onReady = {
+                if (!isContinuousActive) return@startListening
+                isSpeechListening = true
+                speechStatus = "● MIC ON：話した言葉をそのまま表示中..."
+                viewModel.showMicTestOnGlass(
+                    isMicOn = true,
+                    headline = liveText,
+                    detail = "話すとそのまま文字が出ます",
+                )
+            },
+            onRmsChanged = { level ->
+                speechRms = level
+            },
+            onPartial = { partial ->
+                if (!isContinuousActive) return@startListening
+                liveText = partial
+                viewModel.showMicTestOnGlass(
+                    isMicOn = true,
+                    headline = partial,
+                    detail = "リアルタイム文字起こし中...",
+                )
+            },
+            onFinished = { candidates, errorMessage ->
+                isSpeechListening = false
+                speechRms = 0f
+                val recognized = candidates.firstOrNull().orEmpty()
+                if (recognized.isNotBlank()) {
+                    liveText = recognized
+                    history.add(0, recognized)
+                    if (history.size > 10) history.removeAt(history.lastIndex)
+                    speechStatus = "確定: 「$recognized」（自動で次の聴取を再開します）"
+                    viewModel.showMicTestOnGlass(
+                        isMicOn = false,
+                        headline = recognized,
+                        detail = "認識OK！続けて話せます",
+                    )
+                } else {
+                    val err = errorMessage ?: "聞き取れませんでした"
+                    speechStatus = "状態: $err（自動で再開します）"
+                    viewModel.showMicTestOnGlass(
+                        isMicOn = false,
+                        headline = liveText,
+                        detail = err,
+                    )
+                }
+
+                // 連続文字起こし ON なら 0.45 秒後に自動で次のマイク聴取を再開
+                if (isContinuousActive) {
+                    restartJob?.cancel()
+                    restartJob = scope.launch {
+                        delay(450L)
+                        if (isContinuousActive) {
+                            launchOneListeningRound()
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    fun startContinuousCaption() {
+        onRequestAudioPermission()
+        restartJob?.cancel()
+        isContinuousActive = true
+        speechStatus = "マイク起動中..."
+        liveText = "話してください..."
+        viewModel.showMicTestOnGlass(
+            isMicOn = false,
+            headline = "マイク起動中...",
+            detail = "まもなく開始します",
+        )
+        launchOneListeningRound()
+    }
+
+    fun stopContinuousCaption() {
+        isContinuousActive = false
+        restartJob?.cancel()
+        voiceEngine.stopListening()
+        isSpeechListening = false
+        speechRms = 0f
+        speechStatus = "停止しました"
+        viewModel.showMicTestOnGlass(
+            isMicOn = false,
+            headline = liveText,
+            detail = "文字起こし停止中",
+        )
+    }
 
     DisposableEffect(viewModel) {
         val job = scope.launch {
@@ -84,85 +186,24 @@ fun MicTestScreen(
         }
         onDispose {
             job.cancel()
+            isContinuousActive = false
+            restartJob?.cancel()
             voiceEngine.stopListening()
             viewModel.stopGlassMic()
             viewModel.closeGlassToHome()
         }
     }
 
-    fun startSpeechTest() {
-        onRequestAudioPermission()
-        speechPartial = ""
-        speechCandidates = emptyList()
-        speechRms = 0f
-        speechStatus = "マイク起動中..."
-        viewModel.showMicTestOnGlass(
-            isMicOn = false,
-            headline = "マイク準備中...",
-            detail = "まもなく開始します",
-        )
-        voiceEngine.startListening(
-            languageTag = "ja-JP",
-            onReady = {
-                isSpeechListening = true
-                speechStatus = "聴取中！何か話してください"
-                viewModel.showMicTestOnGlass(
-                    isMicOn = true,
-                    headline = "話してください...",
-                    detail = "音声をテスト中",
-                )
-            },
-            onRmsChanged = { level ->
-                speechRms = level
-            },
-            onPartial = { partial ->
-                speechPartial = partial
-                viewModel.showMicTestOnGlass(
-                    isMicOn = true,
-                    headline = "「$partial」",
-                    detail = "認識中...",
-                )
-            },
-            onFinished = { candidates, errorMessage ->
-                isSpeechListening = false
-                speechRms = 0f
-                speechCandidates = candidates
-                speechStatus = if (candidates.isNotEmpty()) {
-                    "認識完了: 「${candidates.first()}」"
-                } else {
-                    errorMessage ?: "聞き取れませんでした"
-                }
-                val topText = candidates.firstOrNull()?.let { "認識: 「$it」" }
-                    ?: (errorMessage ?: "聞き取れませんでした")
-                viewModel.showMicTestOnGlass(
-                    isMicOn = false,
-                    headline = topText,
-                    detail = "スマホで再テスト可",
-                )
-            },
-        )
-    }
-
-    fun stopSpeechTest() {
-        voiceEngine.stopListening()
-        isSpeechListening = false
-        speechRms = 0f
-        speechStatus = "停止しました"
-        viewModel.showMicTestOnGlass(
-            isMicOn = false,
-            headline = "テスト停止",
-            detail = "スマホで操作してください",
-        )
-    }
+    val neonGreen = Color(0xFF69F0AE)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("マイクテスト") },
+                title = { Text("文字起こし / マイクテスト") },
                 actions = {
                     TextButton(
                         onClick = {
-                            voiceEngine.stopListening()
+                            stopContinuousCaption()
                             viewModel.stopGlassMic()
                             viewModel.closeGlassToHome()
                             onBack()
@@ -182,7 +223,31 @@ fun MicTestScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. スマホ音声認識テスト
+            // リアルタイム文字起こしプレビュー（グラスと同じ内容を大きく表示）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0A0F0D), RoundedCornerShape(12.dp))
+                    .border(1.dp, neonGreen.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (isSpeechListening) "[MIC ON] グラスへそのまま出力中" else "[MIC OFF] 待機中",
+                    color = if (isSpeechListening) Color(0xFFFF5252) else neonGreen.copy(alpha = 0.7f),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = liveText,
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            // 1. 連続文字起こしコントロール
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -191,17 +256,11 @@ fun MicTestScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "1. 音声認識テスト (SpeechRecognizer)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                    Text(
+                        "1. マイク文字起こしモード（そのまま出力）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -209,7 +268,7 @@ fun MicTestScreen(
                         color = if (isSpeechListening) Color(0xFFB71C1C) else Color(0xFF37474F),
                     ) {
                         Text(
-                            text = if (isSpeechListening) "● MIC ON（聴取中）" else "○ MIC OFF（待機中）",
+                            text = if (isSpeechListening) "● MIC ON（聴取中）" else "○ MIC OFF",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -217,13 +276,13 @@ fun MicTestScreen(
                     }
 
                     Text(
-                        text = "端末の音声認識サービス: ${if (speechAvailable) "利用可能 (OK)" else "利用不可 (NG)"}",
+                        text = "端末の音声認識: ${if (speechAvailable) "利用可能 (OK)" else "利用不可 (NG)"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (speechAvailable) Color(0xFF1B5E20) else MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Bold,
                     )
 
-                    Text("音量レベル", style = MaterialTheme.typography.labelMedium)
+                    Text("マイク音量レベル", style = MaterialTheme.typography.labelMedium)
                     LinearProgressIndicator(
                         progress = { speechRms },
                         modifier = Modifier
@@ -231,49 +290,47 @@ fun MicTestScreen(
                             .height(10.dp),
                     )
 
-                    Text(
-                        text = speechStatus,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-
-                    if (speechPartial.isNotBlank()) {
-                        Text(
-                            text = "リアルタイム: 「$speechPartial」",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-
-                    if (speechCandidates.isNotEmpty()) {
-                        HorizontalDivider()
-                        Text("認識候補（上位）:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        speechCandidates.forEachIndexed { idx, candidate ->
-                            Text(
-                                text = "${idx + 1}. $candidate",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                    }
+                    Text(text = speechStatus, style = MaterialTheme.typography.bodySmall)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Button(
-                            onClick = { startSpeechTest() },
-                            enabled = !isSpeechListening,
+                            onClick = { startContinuousCaption() },
+                            enabled = !isContinuousActive,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("テスト開始")
+                            Text("連続文字起こし開始")
                         }
                         OutlinedButton(
-                            onClick = { stopSpeechTest() },
-                            enabled = isSpeechListening,
+                            onClick = { stopContinuousCaption() },
+                            enabled = isContinuousActive,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFC62828)),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("停止")
+                        }
+                    }
+
+                    if (history.isNotEmpty()) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("認識された履歴:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { history.clear() }) {
+                                Text("クリア")
+                            }
+                        }
+                        history.forEachIndexed { idx, item ->
+                            Text(
+                                text = "${idx + 1}. $item",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
                         }
                     }
                 }
@@ -361,7 +418,7 @@ fun MicTestScreen(
 
             OutlinedButton(
                 onClick = {
-                    voiceEngine.stopListening()
+                    stopContinuousCaption()
                     viewModel.stopGlassMic()
                     viewModel.closeGlassToHome()
                     onBack()

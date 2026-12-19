@@ -6,6 +6,7 @@ import app.jigglass.glass.CommandManager
 import app.jigglass.glass.GestureType
 import app.jigglass.glass.GlassClient
 import app.jigglass.glass.GlassManager
+import app.jigglass.glass.captureScreenshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -327,6 +328,23 @@ class SaberaGateway(
     fun stopGlassMic() {
         withCommandManager("stopMicStreaming") { cm ->
             cm.stopMicStreaming()
+        }
+    }
+
+    /**
+     * SDK 1.3.1: 接続中グラスの表示バッファ（640×480 緑輝度 307,200 バイト）を取得する。
+     */
+    suspend fun captureGlassScreenshot(): Result<ByteArray> {
+        val client = activeClient
+            ?: return Result.failure(IllegalStateException("SABERA が未接続です。先に接続してください。"))
+        if (!client.connected.value) {
+            return Result.failure(IllegalStateException("SABERA との接続が切れています。"))
+        }
+        return runCatching {
+            client.captureScreenshot()
+                ?: throw IllegalStateException("表示が安定せず画面取得できませんでした（静止状態で再試行してください）")
+        }.onFailure { e ->
+            Log.w(TAG, "captureScreenshot failed", e)
         }
     }
 

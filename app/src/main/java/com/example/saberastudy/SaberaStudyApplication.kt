@@ -9,7 +9,9 @@ class SaberaStudyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         GlassesSDK.setLogger { tag, msg -> Log.d("SaberaSDK/$tag", msg) }
-        GlassesSDK.setProd(true)
+        // SDK 1.3.1 画面取得（captureScreenshot）を利用するための必須設定
+        GlassesSDK.setProd(false)
+        GlassesSDK.setSubscribeDeviceLogOnConnect(true)
         GlassesSDK.setDevicePersistence(SharedPrefsDevicePersistence(this))
         SdkActivityHost.showBleDeviceSelectionDialog = null
     }

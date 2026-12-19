@@ -30,6 +30,7 @@ enum class LauncherIconType {
     TIMER,       // 解答時間
     START_PLAY,  // ▶ 学習スタート
     BACK_ARROW,  // ↩ 戻る
+    CLOSE,       // × 閉じる
 }
 
 data class LauncherIconBitmap(
@@ -384,6 +385,14 @@ object LauncherIconRenderer {
                 canvas.drawPath(path, stroke)
                 canvas.drawLine(cx - r * 0.58f, cy - r * 0.15f, cx - r * 0.22f, cy - r * 0.50f, stroke)
                 canvas.drawLine(cx - r * 0.58f, cy - r * 0.15f, cx - r * 0.22f, cy + r * 0.20f, stroke)
+            }
+
+            LauncherIconType.CLOSE -> {
+                // くっきりした × マーク（閉じる）
+                val d = r * 0.56f
+                stroke.strokeWidth = if (focused) 3.8f else 2.8f
+                canvas.drawLine(cx - d, cy - d, cx + d, cy + d, stroke)
+                canvas.drawLine(cx + d, cy - d, cx - d, cy + d, stroke)
             }
         }
     }

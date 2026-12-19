@@ -1,6 +1,8 @@
 package com.example.saberastudy.ui
 
 import android.content.Context
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import app.jigglass.glass.CommandManager
 import app.jigglass.glass.GestureType
 import com.example.saberastudy.audio.AudioStudyEngine
@@ -10,6 +12,7 @@ import com.example.saberastudy.model.ImuSensitivity
 import com.example.saberastudy.model.StudyMode
 import com.example.saberastudy.model.StudyPhase
 import com.example.saberastudy.model.StudyUiState
+import com.example.saberastudy.sabera.GlassScreenshotHelper
 import com.example.saberastudy.sabera.HeadGesture
 import com.example.saberastudy.sabera.ImuGestureDetector
 import com.example.saberastudy.sabera.MotionSafetyDetector
@@ -17,6 +20,7 @@ import com.example.saberastudy.sabera.SaberaGateway
 import com.example.saberastudy.voice.VoiceAnswerEngine
 import com.example.saberastudy.voice.VoiceMatchResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,6 +31,17 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ScreenshotUiState(
+    val isCapturing: Boolean = false,
+    val preview: ImageBitmap? = null,
+    val savedLocation: String? = null,
+    val errorMessage: String? = null,
+) {
+    val showDialog: Boolean
+        get() = preview != null || errorMessage != null
+}
 
 /**
  * 学習セッションの状態管理・オートタイマー・音声回答・IMU/タッチ操作・グラス描画同期を一元管理する。
@@ -55,6 +70,9 @@ class StudyViewModel(
 
     private val _returnToLauncherEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val returnToLauncherEvents: SharedFlow<Unit> = _returnToLauncherEvents.asSharedFlow()
+
+    private val _screenshotState = MutableStateFlow(ScreenshotUiState())
+    val screenshotState: StateFlow<ScreenshotUiState> = _screenshotState.asStateFlow()
 
     private var startedFromLauncher: Boolean = false
     private var manualPausedBeforeSafety: Boolean = false
@@ -1062,6 +1080,50 @@ class StudyViewModel(
         gateway.showMicTestOnGlass(isMicOn, headline, detail)
 
     fun closeGlassToHome() = gateway.closeToHome()
+
+    fun captureGlassScreenshot(context: Context) {
+        if (_screenshotState.value.isCapturing) return
+        val appContext = context.applicationContext
+        _screenshotState.value = ScreenshotUiState(isCapturing = true)
+
+        scope.launch {
+            val captureResult = gateway.captureGlassScreenshot()
+            if (captureResult.isFailure) {
+                val err = captureResult.exceptionOrNull()
+                _screenshotState.value = ScreenshotUiState(
+                    isCapturing = false,
+                    errorMessage = err?.message ?: "画面取得に失敗しました（開発ファームウェア対応かご確認ください）",
+                )
+                return@launch
+            }
+
+            val pixels = captureResult.getOrThrow()
+            val savedResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bitmap = GlassScreenshotHelper.decodeToBitmap(pixels)
+                    GlassScreenshotHelper.savePngToGallery(appContext, bitmap)
+                }
+            }
+
+            if (savedResult.isSuccess) {
+                val saved = savedResult.getOrThrow()
+                _screenshotState.value = ScreenshotUiState(
+                    isCapturing = false,
+                    preview = saved.bitmap.asImageBitmap(),
+                    savedLocation = saved.savedLocation,
+                )
+            } else {
+                _screenshotState.value = ScreenshotUiState(
+                    isCapturing = false,
+                    errorMessage = savedResult.exceptionOrNull()?.message ?: "PNG 保存に失敗しました",
+                )
+            }
+        }
+    }
+
+    fun dismissScreenshotDialog() {
+        _screenshotState.update { it.copy(preview = null, savedLocation = null, errorMessage = null) }
+    }
 
     // [TEMP] 後で削除予定: 分割レイアウト検証用
     fun sendDebugLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =

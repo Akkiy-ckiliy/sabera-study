@@ -37,7 +37,7 @@ android {
 }
 
 dependencies {
-    implementation("jp.jig.sabera.app.sdk:sabera-app-core:1.2.1")
+    implementation("jp.jig.sabera.app.sdk:sabera-app-core:1.3.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     implementation(compose.runtime)
