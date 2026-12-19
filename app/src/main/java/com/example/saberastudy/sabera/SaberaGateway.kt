@@ -433,15 +433,6 @@ class SaberaGateway(
         }
     }
 
-    // [TEMP] 後で削除予定: 公式サンプル準拠の分割レイアウト検証用 API
-    fun sendLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =
-        runLayoutCommand("sendLayout") { cm -> cm.sendLayout(mode = mode, texts = texts) }
-
-    // [TEMP] 後で削除予定: 分割レイアウトのテキスト差分更新
-    fun sendLayoutTexts(texts: Map<Int, String>): Result<Unit> =
-        runLayoutCommand("sendLayoutTexts") { cm -> cm.sendLayoutTexts(texts) }
-
-    // [TEMP] 後で削除予定: 分割レイアウトを閉じる
     fun closeLayout(): Result<Unit> =
         runLayoutCommand("closeLayout") { cm -> cm.closeLayout() }
 

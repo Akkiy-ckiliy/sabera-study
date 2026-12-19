@@ -234,6 +234,7 @@ class StudyViewModel(
             it.copy(
                 mode = mode,
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 partialVoiceText = "",
                 voiceStatusMessage = null,
                 lastGestureLabel = "モード切替 → ${mode.label}",
@@ -429,6 +430,7 @@ class StudyViewModel(
                 knownCount = 0,
                 weakCardIds = emptySet(),
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 partialVoiceText = "",
                 lastVoiceText = "",
                 lastVoiceCorrect = null,
@@ -703,6 +705,7 @@ class StudyViewModel(
                 isPaused = false,
                 isSafetyPaused = false,
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 partialVoiceText = "",
                 voiceStatusMessage = null,
                 remainingSeconds = it.timerSeconds,
@@ -730,6 +733,7 @@ class StudyViewModel(
                 isPaused = false,
                 isSafetyPaused = false,
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 partialVoiceText = "",
                 voiceStatusMessage = null,
                 remainingSeconds = it.timerSeconds,
@@ -837,6 +841,7 @@ class StudyViewModel(
         _uiState.update {
             it.copy(
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 partialVoiceText = "",
                 voiceStatusMessage = "マイク起動中...",
             )
@@ -895,6 +900,7 @@ class StudyViewModel(
             it.copy(
                 phase = StudyPhase.VOICE_RESULT,
                 isVoiceListening = false,
+                isSpeakingQuestion = false,
                 partialVoiceText = "",
                 lastVoiceText = result.recognizedText,
                 lastVoiceCorrect = result.isCorrect,
@@ -1125,16 +1131,6 @@ class StudyViewModel(
     fun dismissScreenshotDialog() {
         _screenshotState.update { it.copy(preview = null, savedLocation = null, errorMessage = null) }
     }
-
-    // [TEMP] 後で削除予定: 分割レイアウト検証用
-    fun sendDebugLayout(mode: CommandManager.LayoutMode, texts: Map<Int, String>): Result<Unit> =
-        gateway.sendLayout(mode, texts)
-
-    fun sendDebugLayoutTexts(texts: Map<Int, String>): Result<Unit> =
-        gateway.sendLayoutTexts(texts)
-
-    fun closeDebugLayout(): Result<Unit> =
-        gateway.closeLayout()
 
     fun onDestroy() {
         timerJob?.cancel()

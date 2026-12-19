@@ -10,7 +10,9 @@ class SaberaStudyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         GlassesSDK.setLogger { tag, msg ->
-            Log.d("SaberaSDK/$tag", msg)
+            if (!(tag == "DeviceLog" && msg.startsWith("notify:"))) {
+                Log.d("SaberaSDK/$tag", msg)
+            }
             recordSdkLog(tag, msg)
         }
         // SDK 1.3.1 画面取得（captureScreenshot）を利用するための必須設定

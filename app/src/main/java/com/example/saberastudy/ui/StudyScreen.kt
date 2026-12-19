@@ -69,8 +69,6 @@ fun StudyScreen(
     val state by viewModel.uiState.collectAsState()
     val screenshotState by viewModel.screenshotState.collectAsState()
     val context = LocalContext.current
-    // [TEMP] 後で削除予定: 分割レイアウト検証画面の切替フラグ
-    var showLayoutDebug by remember { mutableStateOf(false) }
     var showGlassLauncher by remember { mutableStateOf(false) }
     var showMicTest by remember { mutableStateOf(false) }
     var hasAutoOpenedLauncher by remember { mutableStateOf(false) }
@@ -131,21 +129,6 @@ fun StudyScreen(
         return
     }
 
-    if (showLayoutDebug) {
-        BackHandler {
-            viewModel.closeDebugLayout()
-            showLayoutDebug = false
-        }
-        LayoutDebugScreen(
-            isGlassConnected = state.isGlassConnected,
-            onSendLayout = viewModel::sendDebugLayout,
-            onSendLayoutTexts = viewModel::sendDebugLayoutTexts,
-            onCloseLayout = viewModel::closeDebugLayout,
-            onBack = { showLayoutDebug = false },
-        )
-        return
-    }
-
     BackHandler(enabled = state.phase != StudyPhase.IDLE) {
         viewModel.stopSession()
     }
@@ -155,9 +138,9 @@ fun StudyScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("SABERA Study", fontWeight = FontWeight.Bold)
+                        Text("FloatAnki", fontWeight = FontWeight.Bold)
                         Text(
-                            text = "完全ハンズフリー暗記グラス",
+                            text = "視界に浮かぶ、完全ハンズフリー暗記",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -183,10 +166,6 @@ fun StudyScreen(
                     } else {
                         TextButton(onClick = { showMicTest = true }) {
                             Text("マイク")
-                        }
-                        // [TEMP] 後で削除予定
-                        TextButton(onClick = { showLayoutDebug = true }) {
-                            Text("分割")
                         }
                     }
                 },

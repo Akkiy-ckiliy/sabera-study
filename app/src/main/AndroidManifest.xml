@@ -27,7 +27,7 @@
 
     <application
         android:name=".SaberaStudyApplication"
-        android:label="SABERA Study"
+        android:label="FloatAnki"
         android:supportsRtl="true"
         android:theme="@style/Theme.SaberaStudy">
 
